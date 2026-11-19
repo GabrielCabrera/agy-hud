@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Prefer Bash 5+ when available (fully compatible with macOS stock Bash 3.2)
+if (( BASH_VERSINFO[0] < 5 )) && [[ -z "${AGY_HUD_NO_REEXEC:-}" ]]; then
+  for _agy_bash in /opt/homebrew/bin/bash /usr/local/bin/bash /home/linuxbrew/.linuxbrew/bin/bash; do
+    if [[ -x "$_agy_bash" ]]; then
+      exec "$_agy_bash" "$0" "$@"
+    fi
+  done
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+  printf 'agy\n'
+  exit 0
+fi
+
+# User-configurable icon preset (defaults to Unicode safe for macOS .SFNS-Regular titlebars)
+_title_icons="${AGY_HUD_TITLE_ICONS:-${AGY_HUD_ICONS:-unicode}}"
+if [[ -z "${AGY_HUD_TITLE_ICONS:-}" && "$_title_icons" == "nerd" ]]; then
+  _title_icons="unicode"
+fi
+
+# Fallback defaults in case stdin is empty or malformed
+PROJ="agy"
+STATE="idle"
+STATE_UP="IDLE"
+CONFIRM="false"
+MODE="normal"
+SUB_RUN=0
+CTX_PCT=0
+OVER_200K="false"
+TITLE=""
+
+# Single-pass jq extraction using @sh for safe eval
+_parsed="$(jq -r '
+  @sh "PROJ=\((.workspace.project_dir // .cwd // "agy") | rtrimstr("/") | split("/") | last | if . == "" then "agy" else . end)",
+  @sh "STATE=\(.agent_state // "idle")",
+  @sh "STATE_UP=\(.agent_state // "idle" | ascii_upcase)",
+  @sh "CONFIRM=\(.tool_confirmation_pending // false)",
+  @sh "MODE=\(.cycle_mode // "normal")",
+  @sh "SUB_RUN=\([.subagents[]? | select(.status == "running")] | length)",
+  @sh "CTX_PCT=\(.context_window.used_percentage // 0 | floor)",
+  @sh "OVER_200K=\(.exceeds_200k_tokens // false)",
+  @sh "TITLE=\(.conversation_title // "")"
+' 2>/dev/null)" || true
+if [[ -n "$_parsed" ]]; then
+  eval "$_parsed"
+fi
+
+# Monochrome vector glyphs (UTF-8 hex escapes keep source pure ASCII and Bash 3.2 compatible)
+case "$_title_icons" in
+  ascii)
+    ICO_WARN="!"
+    ICO_READY="*"
+    ICO_THINK="~"
+    ICO_TOOL=">"
+    ICO_REV="?"
+    ICO_ERR="x"
+    ICO_IDLE="o"
+    ICO_ROBOT="sub:"
+    MID_DOT="|"
+    EM_DASH="--"
+    ;;
+  nerd)
+    ICO_WARN=$'\xe2\x9a\xa0\xef\xb8\x8e'  # U+26A0 + VS15
+    ICO_READY=$'\xe2\x97\x8f'             # U+25CF
+    ICO_THINK=$'\xe2\x97\x89'             # U+25C9
+    ICO_TOOL=$'\xe2\x9a\x99\xef\xb8\x8e'  # U+2699 + VS15
+    ICO_REV=$'\xe2\x97\x8e'               # U+25CE
+    ICO_ERR=$'\xe2\x9c\x96'               # U+2716
+    ICO_IDLE=$'\xe2\x97\x8b'              # U+25CB
+    ICO_ROBOT=$'\xf3\xb0\x9a\xa9 '        # U+F06A9
+    MID_DOT=$'\xc2\xb7'                   # U+00B7
+    EM_DASH=$'\xe2\x80\x94'               # U+2014
+    ;;
+  unicode|*)
+    ICO_WARN=$'\xe2\x9a\xa0\xef\xb8\x8e'  # U+26A0 + VS15
+    ICO_READY=$'\xe2\x97\x8f'             # U+25CF
+    ICO_THINK=$'\xe2\x97\x89'             # U+25C9
+    ICO_TOOL=$'\xe2\x9a\x99\xef\xb8\x8e'  # U+2699 + VS15
+    ICO_REV=$'\xe2\x97\x8e'               # U+25CE
+    ICO_ERR=$'\xe2\x9c\x96'               # U+2716
+    ICO_IDLE=$'\xe2\x97\x8b'              # U+25CB
+    ICO_ROBOT=$'\xe2\x97\x88 '            # U+25C8
+    MID_DOT=$'\xc2\xb7'                   # U+00B7
+    EM_DASH=$'\xe2\x80\x94'               # U+2014
+    ;;
+esac
+
+case "$MODE" in
+  plan)         MODE_LBL="PLAN" ;;
+  auto)         MODE_LBL="AUTO" ;;
+  accept-edits) MODE_LBL="ACCEPT" ;;
+  *)            MODE_LBL="STD" ;;
+esac
+
+# Tab-first state prefix: omit redundant "READY" label when idle so project name leads the tab
+if [[ "$CONFIRM" == "true" ]]; then
+  PREFIX="${ICO_WARN} CONFIRM ${MID_DOT} ${PROJ}"
+else
+  case "$STATE" in
+    idle)      PREFIX="${ICO_READY} ${PROJ}" ;;
+    working)   PREFIX="${ICO_THINK} THINKING ${MID_DOT} ${PROJ}" ;;
+    tool_use)  PREFIX="${ICO_TOOL} TOOL ${MID_DOT} ${PROJ}" ;;
+    reviewing) PREFIX="${ICO_REV} REVIEW ${MID_DOT} ${PROJ}" ;;
+    error)     PREFIX="${ICO_ERR} ERROR ${MID_DOT} ${PROJ}" ;;
+    *)         PREFIX="${ICO_IDLE} ${STATE_UP} ${MID_DOT} ${PROJ}" ;;
+  esac
+fi
+
+META="[${MODE_LBL}]"
+(( SUB_RUN > 0 )) && META+=" ${MID_DOT} ${ICO_ROBOT}${SUB_RUN}"
+if [[ "$OVER_200K" == "true" || "$CTX_PCT" -ge 80 ]]; then
+  META+=" ${MID_DOT} !${CTX_PCT}%"
+fi
+
+if [[ -n "$TITLE" ]]; then
+  printf '%s %s %s %s\n' "$PREFIX" "$META" "$EM_DASH" "$TITLE"
+else
+  printf '%s %s\n' "$PREFIX" "$META"
+fi

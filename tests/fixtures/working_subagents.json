@@ -1,0 +1,30 @@
+{
+  "agent_state": "working",
+  "tool_confirmation_pending": false,
+  "cycle_mode": "auto",
+  "sandbox": { "enabled": true },
+  "model": { "id": "gemini-3.5-flash", "display_name": "Gemini 3.5 Flash (Medium)" },
+  "context_window": {
+    "used_percentage": 62,
+    "current_usage": {
+      "input_tokens": 20000,
+      "cache_creation_input_tokens": 5000,
+      "cache_read_input_tokens": 75000
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "subagents": [
+    { "id": "sub-1", "status": "running" },
+    { "id": "sub-2", "status": "running" },
+    { "id": "sub-3", "status": "completed" }
+  ],
+  "task_count": 4,
+  "artifact_count": 2,
+  "conversation_title": "Refactor telemetry parser",
+  "quota": {
+    "gemini-5h": { "remaining_fraction": 0.64, "reset_in_seconds": 7200 },
+    "gemini-weekly": { "remaining_fraction": 0.72, "reset_in_seconds": 300000 }
+  },
+  "workspace": { "project_dir": "/tmp/demo-project", "current_dir": "/tmp/demo-project" },
+  "terminal_width": 160
+}

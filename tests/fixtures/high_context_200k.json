@@ -1,0 +1,19 @@
+{
+  "agent_state": "reviewing",
+  "tool_confirmation_pending": false,
+  "cycle_mode": "accept-edits",
+  "sandbox": { "enabled": true },
+  "model": { "id": "gemini-3.5-pro", "display_name": "Gemini 3.5 Pro", "effort": "High" },
+  "context_window": { "used_percentage": 87 },
+  "exceeds_200k_tokens": true,
+  "subagents": [],
+  "task_count": 2,
+  "artifact_count": 0,
+  "conversation_title": "Audit large codebase",
+  "quota": {
+    "gemini-5h": { "remaining_fraction": 0.35, "reset_in_seconds": 1800 },
+    "gemini-weekly": { "remaining_fraction": 0.60, "reset_in_seconds": 200000 }
+  },
+  "workspace": { "project_dir": "/tmp/large-repo", "current_dir": "/tmp/large-repo" },
+  "terminal_width": 140
+}

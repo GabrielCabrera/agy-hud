@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Prefer Bash 5+ when available for zero-fork $EPOCHSECONDS (fully compatible with macOS stock Bash 3.2)
+if (( BASH_VERSINFO[0] < 5 )) && [[ -z "${AGY_HUD_NO_REEXEC:-}" ]]; then
+  for _agy_bash in /opt/homebrew/bin/bash /usr/local/bin/bash /home/linuxbrew/.linuxbrew/bin/bash; do
+    if [[ -x "$_agy_bash" ]]; then
+      exec "$_agy_bash" "$0" "$@"
+    fi
+  done
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+  printf 'agy-hud: jq is required\n'
+  exit 0
+fi
+
+# User-configurable environment variables
+AGY_HUD_ICONS="${AGY_HUD_ICONS:-nerd}"
+AGY_HUD_WEEKLY_LABEL="${AGY_HUD_WEEKLY_LABEL:-wk}"
+AGY_HUD_GIT_TTL="${AGY_HUD_GIT_TTL:-5}"
+case "$AGY_HUD_GIT_TTL" in
+  ''|*[!0-9]*) AGY_HUD_GIT_TTL=5 ;;
+esac
+
+# Fallback defaults in case stdin is empty or malformed
+STATE="idle"
+STATE_UP="IDLE"
+CONFIRM="false"
+MODE="normal"
+SANDBOX="false"
+MODEL="No Model"
+EFFORT=""
+CTX_PCT=0
+OVER_200K="false"
+CACHE_PCT=-1
+SUB_RUN=0
+SUB_TOT=0
+TASKS=0
+ARTIFACTS=0
+Q1_PCT=-1
+Q1_RST=0
+Q1_LBL="5h"
+Q2_PCT=-1
+Q2_RST=0
+Q2_LBL="$AGY_HUD_WEEKLY_LABEL"
+VCS_TYPE=""
+CWD=""
+TERM_W=180
+
+# Extract all fields in a single jq invocation using @sh for safe eval
+_parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
+  @sh "STATE=\(.agent_state // "idle")",
+  @sh "STATE_UP=\(.agent_state // "idle" | ascii_upcase)",
+  @sh "CONFIRM=\(.tool_confirmation_pending // false)",
+  @sh "MODE=\(.cycle_mode // "normal")",
+  @sh "SANDBOX=\(.sandbox.enabled // false)",
+  @sh "MODEL=\(.model.display_name // .model.id // "No Model")",
+  @sh "EFFORT=\(.model.effort // "")",
+  @sh "CTX_PCT=\(.context_window.used_percentage // 0 | floor)",
+  @sh "OVER_200K=\(.exceeds_200k_tokens // false)",
+  ((.context_window.current_usage.cache_read_input_tokens // 0) as $cr |
+   ((.context_window.current_usage.input_tokens // 0) + (.context_window.current_usage.cache_creation_input_tokens // 0) + $cr) as $tot |
+   if $cr > 0 and $tot > 0 then ($cr * 100 / $tot | floor) else -1 end) as $cpct |
+  @sh "CACHE_PCT=\($cpct)",
+  @sh "SUB_RUN=\([.subagents[]? | select(.status == "running")] | length)",
+  @sh "SUB_TOT=\(.subagents // [] | length)",
+  @sh "TASKS=\(.task_count // 0 | floor)",
+  @sh "ARTIFACTS=\(.artifact_count // 0 | floor)",
+  ((.quota // {}) as $qo |
+   ($qo | keys_unsorted) as $keys |
+   (.model.display_name // .model.id // "") as $m |
+   ($m | ascii_downcase) as $ml |
+   ([ $keys[] | select(test("^gemini-.+-weekly$")) ] | first // "") as $spec_wk |
+   (if $spec_wk != "" then ($spec_wk | split("-") | .[-2] // $wk_lbl | if length <= 4 then . else $wk_lbl end) else $wk_lbl end) as $spec_lbl |
+   (if $spec_wk != "" then ($spec_wk | split("-")[1] // "") else "" end) as $spec_tok |
+   if ($ml | test("orchestrator")) then
+     { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
+       k2: (if $spec_wk != "" then $spec_wk elif ($qo | has("gemini-weekly")) then "gemini-weekly" else "" end),
+       l2: (if $spec_wk != "" then $spec_lbl else $wk_lbl end) }
+   elif ($ml | test("gemini")) then
+     if ($spec_wk != "" and $spec_tok != "" and ($ml | contains($spec_tok))) then
+       { k1: "gemini-5h", l1: "5h", k2: $spec_wk, l2: $spec_lbl }
+     else
+       { k1: "gemini-5h", l1: "5h", k2: "gemini-weekly", l2: $wk_lbl }
+     end
+   elif ($qo | has("3p-5h") or has("3p-weekly")) then
+     { k1: "3p-5h", l1: "3p", k2: "3p-weekly", l2: $wk_lbl }
+   elif ($qo | has("gemini-5h")) then
+     { k1: "gemini-5h", l1: "5h", k2: "gemini-weekly", l2: $wk_lbl }
+   else
+     { k1: ([ $keys[] | select(endswith("-5h")) ] | first // ""), l1: "5h",
+       k2: ([ $keys[] | select(endswith("-weekly")) ] | first // ""), l2: $wk_lbl }
+   end) as $qmap |
+  (if $qmap.k1 != "" and (.quota[$qmap.k1].remaining_fraction != null) then (.quota[$qmap.k1].remaining_fraction * 100 | floor) else -1 end) as $q1p |
+  (if $qmap.k1 != "" then (.quota[$qmap.k1].reset_in_seconds // 0 | floor) else 0 end) as $q1r |
+  (if $qmap.k2 != "" and (.quota[$qmap.k2].remaining_fraction != null) then (.quota[$qmap.k2].remaining_fraction * 100 | floor) else -1 end) as $q2p |
+  (if $qmap.k2 != "" then (.quota[$qmap.k2].reset_in_seconds // 0 | floor) else 0 end) as $q2r |
+  @sh "Q1_PCT=\($q1p)",
+  @sh "Q1_RST=\($q1r)",
+  @sh "Q1_LBL=\($qmap.l1)",
+  @sh "Q2_PCT=\($q2p)",
+  @sh "Q2_RST=\($q2r)",
+  @sh "Q2_LBL=\($qmap.l2)",
+  @sh "VCS_TYPE=\(.vcs.type // "")",
+  @sh "CWD=\(.workspace.current_dir // .cwd // "")",
+  @sh "TERM_W=\(.terminal_width // 180 | floor)"
+' 2>/dev/null)" || true
+if [[ -n "$_parsed" ]]; then
+  eval "$_parsed"
+fi
+
+# ANSI Colors (disabled cleanly when NO_COLOR is set)
+if [[ -n "${NO_COLOR:-}" ]]; then
+  RST=""
+  BOLD=""
+  DIM=""
+  RED=""
+  GRN=""
+  YLW=""
+  BLU=""
+  MAG=""
+  CYN=""
+else
+  RST=$'\033[0m'
+  BOLD=$'\033[1m'
+  DIM=$'\033[2m'
+  RED=$'\033[31m'
+  GRN=$'\033[32m'
+  YLW=$'\033[33m'
+  BLU=$'\033[34m'
+  MAG=$'\033[35m'
+  CYN=$'\033[36m'
+fi
+
+# Icon Presets (UTF-8 hex escapes keep source pure ASCII and Bash 3.2 compatible)
+case "$AGY_HUD_ICONS" in
+  ascii)
+    ICO_WARN="!"
+    ICO_READY="*"
+    ICO_THINK="~"
+    ICO_TOOL=">"
+    ICO_REV="?"
+    ICO_ERR="x"
+    ICO_IDLE="o"
+    ICO_SBX_ON="[S]"
+    ICO_SBX_OFF="[U]"
+    ICO_CACHE="c:"
+    ICO_GIT="git:"
+    ICO_ROBOT="sub:"
+    ICO_TASKS="tasks:"
+    ICO_DOC="docs:"
+    ICO_TIMER="@"
+    ICO_CAL="wk:"
+    ICO_BAT_100="Q"
+    ICO_BAT_75="Q"
+    ICO_BAT_50="Q"
+    ICO_BAT_25="Q"
+    ICO_BAT_0="Q"
+    SEP="|"
+    BAR_FULL_CH="#"
+    BAR_EMPTY_CH="-"
+    ;;
+  unicode)
+    ICO_WARN=$'\xe2\x9a\xa0\xef\xb8\x8e'  # U+26A0 + VS15
+    ICO_READY=$'\xe2\x97\x8f'             # U+25CF
+    ICO_THINK=$'\xe2\x97\x89'             # U+25C9
+    ICO_TOOL=$'\xe2\x9a\x99\xef\xb8\x8e'  # U+2699 + VS15
+    ICO_REV=$'\xe2\x97\x8e'               # U+25CE
+    ICO_ERR=$'\xe2\x9c\x96'               # U+2716
+    ICO_IDLE=$'\xe2\x97\x8b'              # U+25CB
+    ICO_SBX_ON=$'\xe2\x97\x86'            # U+25C6
+    ICO_SBX_OFF=$'\xe2\x97\x87'           # U+25C7
+    ICO_CACHE=$'\xe2\x9a\xa1\xef\xb8\x8e' # U+26A1 + VS15
+    ICO_GIT=$'\xe2\x8e\x87'               # U+2387
+    ICO_ROBOT=$'\xe2\x97\x88'             # U+25C8
+    ICO_TASKS=$'\xe2\x98\xb0'             # U+2630
+    ICO_DOC=$'\xe2\x96\xa4'               # U+25A4
+    ICO_TIMER=$'\xe2\x97\xb7'             # U+25F7
+    ICO_CAL=$'\xe2\x96\xa6'               # U+25A6
+    ICO_BAT_100=$'\xe2\x96\x88'           # U+2588
+    ICO_BAT_75=$'\xe2\x96\x86'            # U+2586
+    ICO_BAT_50=$'\xe2\x96\x84'            # U+2584
+    ICO_BAT_25=$'\xe2\x96\x82'            # U+2582
+    ICO_BAT_0=$'\xe2\x96\x81'             # U+2581
+    SEP=$'\xe2\x94\x82'                   # U+2502
+    BAR_FULL_CH=$'\xe2\x94\x81'           # U+2501
+    BAR_EMPTY_CH=$'\xe2\x94\x80'          # U+2500
+    ;;
+  nerd|*)
+    ICO_WARN=$'\xef\x81\xb1'              # U+F071
+    ICO_READY=$'\xe2\x97\x8f'             # U+25CF
+    ICO_THINK=$'\xe2\x97\x89'             # U+25C9
+    ICO_TOOL=$'\xef\x80\x93'              # U+F013
+    ICO_REV=$'\xe2\x97\x8e'               # U+25CE
+    ICO_ERR=$'\xef\x80\x8d'               # U+F00D
+    ICO_IDLE=$'\xe2\x97\x8b'              # U+25CB
+    ICO_SBX_ON=$'\xef\x84\xb2'            # U+F132
+    ICO_SBX_OFF=$'\xef\x82\x9c'           # U+F09C
+    ICO_CACHE=$'\xe2\x9a\xa1'             # U+26A1
+    ICO_GIT=$'\xef\x90\x98'               # U+F418
+    ICO_ROBOT=$'\xf3\xb0\x9a\xa9'         # U+F06A9
+    ICO_TASKS=$'\xef\x82\xae'             # U+F0AE
+    ICO_DOC=$'\xef\x85\x9c'               # U+F15C
+    ICO_TIMER=$'\xef\x89\x92'             # U+F252
+    ICO_CAL=$'\xef\x81\xb3'               # U+F073
+    ICO_BAT_100=$'\xef\x89\x80'           # U+F240
+    ICO_BAT_75=$'\xef\x89\x81'            # U+F241
+    ICO_BAT_50=$'\xef\x89\x82'            # U+F242
+    ICO_BAT_25=$'\xef\x89\x83'            # U+F243
+    ICO_BAT_0=$'\xef\x89\x84'             # U+F244
+    SEP=$'\xe2\x94\x82'                   # U+2502
+    BAR_FULL_CH=$'\xe2\x94\x81'           # U+2501
+    BAR_EMPTY_CH=$'\xe2\x94\x80'          # U+2500
+    ;;
+esac
+
+# Helper: format reset_in_seconds into compact countdown string in REPLY_TIMER (0 subshells)
+format_timer() {
+  local sec
+  sec=$1
+  REPLY_TIMER=""
+  (( sec <= 0 )) && return 0
+  if (( sec >= 86400 )); then
+    REPLY_TIMER=" ${ICO_TIMER}$(( sec / 86400 ))d$(( (sec % 86400) / 3600 ))h"
+  elif (( sec >= 3600 )); then
+    REPLY_TIMER=" ${ICO_TIMER}$(( sec / 3600 ))h$(( (sec % 3600) / 60 ))m"
+  else
+    REPLY_TIMER=" ${ICO_TIMER}$(( (sec + 59) / 60 ))m"
+  fi
+}
+
+# Portable file modification timestamp across macOS/BSD and GNU/Linux
+file_mtime() {
+  case "${OSTYPE:-}" in
+    darwin*|freebsd*|openbsd*|netbsd*)
+      stat -f %m "$1" 2>/dev/null || echo 0
+      ;;
+    *)
+      stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0
+      ;;
+  esac
+}
+
+# 1. State Badge
+if [[ "$CONFIRM" == "true" ]]; then
+  STATE_BADGE="${BOLD}${YLW}${ICO_WARN} CONFIRM TOOL${RST}"
+else
+  case "$STATE" in
+    idle)      STATE_BADGE="${GRN}${ICO_READY} READY${RST}" ;;
+    working)   STATE_BADGE="${CYN}${ICO_THINK} THINKING${RST}" ;;
+    tool_use)  STATE_BADGE="${MAG}${ICO_TOOL} TOOL${RST}" ;;
+    reviewing) STATE_BADGE="${BLU}${ICO_REV} REVIEW${RST}" ;;
+    error)     STATE_BADGE="${RED}${ICO_ERR} ERROR${RST}" ;;
+    *)         STATE_BADGE="${DIM}${ICO_IDLE} ${STATE_UP}${RST}" ;;
+  esac
+fi
+
+# 2. Mode & Sandbox Indicator
+case "$MODE" in
+  plan)         MODE_BADGE="${BLU}PLAN${RST}" ;;
+  auto)         MODE_BADGE="${YLW}AUTO${RST}" ;;
+  accept-edits) MODE_BADGE="${MAG}ACCEPT${RST}" ;;
+  *)            MODE_BADGE="${DIM}STD${RST}" ;;
+esac
+
+if [[ "$SANDBOX" == "true" ]]; then
+  SBX_ICON="${GRN}${ICO_SBX_ON}${RST}"
+else
+  SBX_ICON="${YLW}${ICO_SBX_OFF}${RST}"
+fi
+
+# 2b. Model Label (adapt to terminal width and append effort if missing from display_name)
+MODEL_DSP="$MODEL"
+if (( TERM_W < 100 )); then
+  MODEL_DSP="${MODEL%% (*}"
+elif [[ -n "$EFFORT" && "$MODEL" != *"("* ]]; then
+  MODEL_DSP="${MODEL} (${EFFORT})"
+fi
+
+# 3. Context Progress Bar (adaptive 10-segment, 5-segment, or minimal percentage)
+if [[ "$OVER_200K" == "true" || "$CTX_PCT" -ge 80 ]]; then
+  CTX_CLR="$RED"
+elif [[ "$CTX_PCT" -ge 50 ]]; then
+  CTX_CLR="$YLW"
+else
+  CTX_CLR="$GRN"
+fi
+
+FULL_SEGMENTS=("")
+EMPTY_SEGMENTS=("")
+_full_acc=""
+_empty_acc=""
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  _full_acc+="$BAR_FULL_CH"
+  _empty_acc+="$BAR_EMPTY_CH"
+  FULL_SEGMENTS[_i]="$_full_acc"
+  EMPTY_SEGMENTS[_i]="$_empty_acc"
+done
+
+if (( TERM_W >= 130 )); then
+  FILLED=$(( CTX_PCT / 10 ))
+  (( FILLED > 10 )) && FILLED=10
+  (( FILLED < 0 ))  && FILLED=0
+  EMPTY=$(( 10 - FILLED ))
+  BAR="${FULL_SEGMENTS[$FILLED]}"
+  (( EMPTY > 0 )) && BAR+="${DIM}${EMPTY_SEGMENTS[$EMPTY]}${RST}"
+  CTX_INFO="${CTX_CLR}${BAR} ${CTX_PCT}%${RST}"
+elif (( TERM_W >= 100 )); then
+  FILLED=$(( CTX_PCT / 20 ))
+  (( FILLED > 5 )) && FILLED=5
+  (( FILLED < 0 )) && FILLED=0
+  EMPTY=$(( 5 - FILLED ))
+  BAR="${FULL_SEGMENTS[$FILLED]}"
+  (( EMPTY > 0 )) && BAR+="${DIM}${EMPTY_SEGMENTS[$EMPTY]}${RST}"
+  CTX_INFO="${CTX_CLR}${BAR} ${CTX_PCT}%${RST}"
+else
+  CTX_INFO="${CTX_CLR}${CTX_PCT}%${RST}"
+fi
+
+[[ "$OVER_200K" == "true" ]] && CTX_INFO+=" ${RED}!200k${RST}"
+if (( CACHE_PCT >= 0 && TERM_W >= 100 )); then
+  CTX_INFO+=" ${CYN}${ICO_CACHE}${CACHE_PCT}%${RST}"
+fi
+
+# 4. Cached Git Branch (TTL in TMPDIR isolated per UID, lock-free via --no-optional-locks, skipped on narrow terminals)
+GIT_INFO=""
+if (( TERM_W >= 100 )) && [[ -n "$CWD" && -d "$CWD" && ( "$VCS_TYPE" == "git" || -z "$VCS_TYPE" ) ]] && command -v git >/dev/null 2>&1; then
+  CACHE_DIR="${TMPDIR:-/tmp}"
+  CACHE_DIR="${CACHE_DIR%/}"
+  CACHE_KEY="${CWD//[^a-zA-Z0-9_-]/_}_${AGY_HUD_ICONS}_${NO_COLOR:+nc}"
+  CACHE_FILE="${CACHE_DIR}/agy_hud_git_${UID}_${CACHE_KEY}"
+  NOW="${EPOCHSECONDS:-$(date +%s)}"
+  CACHE_MTIME=0
+  if [[ -f "$CACHE_FILE" ]]; then
+    CACHE_MTIME="$(file_mtime "$CACHE_FILE")"
+  fi
+  if [[ -f "$CACHE_FILE" ]] && (( AGY_HUD_GIT_TTL > 0 && NOW - CACHE_MTIME < AGY_HUD_GIT_TTL )); then
+    GIT_INFO="$(< "$CACHE_FILE")"
+  else
+    if BRANCH="$(git --no-optional-locks -C "$CWD" symbolic-ref --short HEAD 2>/dev/null || git --no-optional-locks -C "$CWD" rev-parse --short HEAD 2>/dev/null)"; then
+      DIRTY=""
+      [[ -n "$(git --no-optional-locks -C "$CWD" status --porcelain -uno 2>/dev/null | head -n 1)" ]] && DIRTY="*"
+      GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${BRANCH}${YLW}${DIRTY}${RST}"
+    fi
+    printf '%s' "$GIT_INFO" > "$CACHE_FILE" 2>/dev/null || true
+  fi
+fi
+
+# 5. Optional Counters & Multi-Pool Quota Badges
+EXTRAS=""
+if (( TERM_W >= 100 )); then
+  (( SUB_TOT > 0 )) && EXTRAS+=" ${DIM}${SEP}${RST} ${CYN}${ICO_ROBOT}${RST} ${SUB_RUN}/${SUB_TOT}"
+  (( TASKS > 0 ))   && EXTRAS+=" ${DIM}${SEP}${RST} ${YLW}${ICO_TASKS}${RST} ${TASKS}"
+fi
+if (( TERM_W >= 130 && ARTIFACTS > 0 )); then
+  EXTRAS+=" ${DIM}${SEP}${RST} ${BLU}${ICO_DOC}${RST} ${ARTIFACTS}"
+fi
+
+# Primary Quota Pool
+if (( Q1_PCT >= 0 )); then
+  if (( Q1_PCT > 75 )); then
+    BAT_ICON="$ICO_BAT_100"
+  elif (( Q1_PCT > 50 )); then
+    BAT_ICON="$ICO_BAT_75"
+  elif (( Q1_PCT > 25 )); then
+    BAT_ICON="$ICO_BAT_50"
+  elif (( Q1_PCT > 10 )); then
+    BAT_ICON="$ICO_BAT_25"
+  else
+    BAT_ICON="$ICO_BAT_0"
+  fi
+  CLR="$GRN"
+  TMR=""
+  if (( Q1_PCT <= 25 )); then
+    format_timer "$Q1_RST"
+    TMR="$REPLY_TIMER"
+  fi
+  if (( Q1_PCT <= 20 )); then
+    CLR="$RED"
+  elif (( Q1_PCT <= 40 )); then
+    CLR="$YLW"
+  fi
+  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${BAT_ICON} ${Q1_PCT}% (${Q1_LBL})${TMR}${RST}"
+fi
+
+# Secondary Quota Pool
+if (( Q2_PCT >= 0 )) && { (( TERM_W >= 130 || Q2_PCT <= 15 )) || { (( TERM_W >= 100 )) && { [[ "$Q2_LBL" != "$AGY_HUD_WEEKLY_LABEL" ]] || (( Q2_PCT <= 25 )); }; }; }; then
+  CLR="$BLU"
+  TMR=""
+  if (( Q2_PCT <= 25 )); then
+    format_timer "$Q2_RST"
+    TMR="$REPLY_TIMER"
+  fi
+  if (( Q2_PCT <= 15 )); then
+    CLR="$RED"
+  elif (( Q2_PCT <= 30 )); then
+    CLR="$YLW"
+  fi
+  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_PCT}% (${Q2_LBL})${TMR}${RST}"
+fi
+
+# Output final single-line status
+printf "%s %s %s %s%s%s %s %s%s%s %s%s%s\n" \
+  "$STATE_BADGE" "$SBX_ICON" "$MODE_BADGE" \
+  "$DIM" "$SEP" "$RST" "$MODEL_DSP" \
+  "$DIM" "$SEP" "$RST" "$CTX_INFO" "$GIT_INFO" "$EXTRAS"

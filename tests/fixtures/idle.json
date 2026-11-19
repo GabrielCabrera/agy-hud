@@ -1,0 +1,25 @@
+{
+  "agent_state": "idle",
+  "tool_confirmation_pending": false,
+  "cycle_mode": "normal",
+  "sandbox": { "enabled": true },
+  "model": { "id": "gemini-3.5-pro", "display_name": "Gemini 3.5 Pro", "effort": "High" },
+  "context_window": {
+    "used_percentage": 35,
+    "current_usage": {
+      "input_tokens": 10000,
+      "cache_creation_input_tokens": 2000,
+      "cache_read_input_tokens": 36000
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "subagents": [],
+  "task_count": 0,
+  "artifact_count": 0,
+  "quota": {
+    "gemini-5h": { "remaining_fraction": 0.85, "reset_in_seconds": 10800 },
+    "gemini-weekly": { "remaining_fraction": 0.90, "reset_in_seconds": 432000 }
+  },
+  "workspace": { "project_dir": "/tmp/demo-project", "current_dir": "/tmp/demo-project" },
+  "terminal_width": 160
+}

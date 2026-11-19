@@ -7,30 +7,34 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 ## Preview
 
-**Status Bar (`agy-statusline`) — Wide (`>= 130` cols):**
+![agy-hud status bar and dynamic terminal title preview](assets/preview.svg)
+
+**Unicode preset (`AGY_HUD_ICONS=unicode`) — browser- & SSH-safe monochrome glyphs:**
 ```text
-● READY  STD │ Gemini 3.5 Pro (High) │ ━━━─────── 35% ⚡75% │  main* │ 󰚩 2/3 │  4 │  2 │  85% (5h) │  90% (wk)
+● READY ◆ STD │ Gemini 3.5 Pro (High) │ ━━━─────── 35% ⚡︎75% │ █ 85% (5h) │ ▦ 90% (wk)
+◉ THINKING ◆ AUTO │ Gemini 3.5 Flash (Medium) │ ━━━━━━──── 62% ⚡︎75% │ ◈ 2/3 │ ☰ 4 │ ▤ 2 │ ▆ 64% (5h) │ ▦ 72% (wk)
+⚠︎ CONFIRM TOOL ◇ PLAN │ Gemini 3.5 Pro (High) │ ━━━━────── 42% │ ☰ 1 │ ▤ 1 │ ▄ 50% (5h) │ ▦ 80% (wk)
 ```
 
-**Status Bar (`agy-statusline`) — Medium (`100–129` cols) & Narrow (`< 100` cols):**
+**ASCII preset (`AGY_HUD_ICONS=ascii`) — strict 7-bit printable ASCII:**
 ```text
-◉ THINKING  AUTO │ Gemini 3.5 Flash │ ━━━── 62% ⚡75% │  main │  15% (3p) 1h30m
-⚠︎ CONFIRM TOOL  PLAN │ Gemini 3.5 Pro │ 87% !200k │  12% (5h) 45m
+* READY [S] STD | Gemini 3.5 Pro (High) | ###------- 35% c:75% | Q 85% (5h) | wk: 90% (wk)
+~ THINKING | demo-project [AUTO] | sub:2 -- Refactor telemetry parser
 ```
 
-**Dynamic Title (`agy-title`) — Tab-First Layout:**
+**Dynamic Title (`agy-title`, default `unicode` preset) — Tab-First Layout:**
 ```text
-● my-repo [STD]
-◉ THINKING · my-repo [AUTO] · ◈ 2 — Refactor telemetry parser
-⚠︎ CONFIRM · my-repo [PLAN] · !87% — Verify deployment step
+● demo-project [STD]
+◉ THINKING · demo-project [AUTO] · ◈ 2 — Refactor telemetry parser
+⚠︎ CONFIRM · infra-app [PLAN] · !87% — Verify deployment step
 ```
 
 ## Features
 
 - **Single-pass `jq` parsing:** Extracts all JSON telemetry in one invocation using `@sh` quoting and pure-Bash rendering without redundant subshells.
 - **Lock-free cached Git status:** Uses `git --no-optional-locks` with a per-user configurable TTL cache (`AGY_HUD_GIT_TTL`, default `5s`) so status refreshes never contend on `.git/index.lock`.
-- **Dynamic quota-pool routing:** Automatically discovers `*-5h`, `*-weekly`, and specialized model quota pools directly from `.quota`, showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%`).
-- **Prompt cache hit rate:** Displays cache-read percentage (`⚡XX%`) when prompt caching metadata is present.
+- **Dynamic quota-pool routing:** Automatically discovers `*-5h`, `*-weekly`, and specialized model quota pools directly from `.quota`, showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%`).
+- **Prompt cache hit rate:** Displays cache-read percentage (`⚡︎XX%`) when prompt caching metadata is present.
 - **Responsive 3-tier layout:** Adapts progress bars, model labels, Git info, subagent/task/artifact counters, and weekly quota badges at `>= 130`, `100–129`, and `< 100` columns.
 - **Icon presets & `NO_COLOR`:** Supports `nerd` (default for status bar), `unicode` (default for macOS-safe window titles), and strict 7-bit `ascii`, plus [`NO_COLOR`](https://no-color.org/).
 - **macOS & Linux portable:** Runs out of the box on macOS stock Bash 3.2 (while opportunistically using Homebrew Bash 5+ when present for zero-fork `$EPOCHSECONDS`), and uses portable `stat` flags across BSD/macOS and GNU/Linux.

@@ -1,0 +1,19 @@
+{
+  "agent_state": "idle",
+  "tool_confirmation_pending": false,
+  "cycle_mode": "normal",
+  "sandbox": { "enabled": true },
+  "model": { "id": "gemini-pro-orchestrator-neon", "display_name": "Orchestrator (Neon)" },
+  "context_window": { "used_percentage": 22 },
+  "exceeds_200k_tokens": false,
+  "subagents": [],
+  "quota": {
+    "gemini-5h": { "remaining_fraction": 0.978, "reset_in_seconds": 17700 },
+    "gemini-weekly": { "remaining_fraction": 0.826, "reset_in_seconds": 568800 },
+    "3p-5h": { "remaining_fraction": 1.0, "reset_in_seconds": 18000 },
+    "3p-weekly": { "remaining_fraction": 1.0, "reset_in_seconds": 604800 },
+    "gemini-argon-wtu-weekly": { "remaining_fraction": 1.0, "reset_in_seconds": 604800 }
+  },
+  "workspace": { "project_dir": "/tmp/neon-app", "current_dir": "/tmp/neon-app" },
+  "terminal_width": 160
+}

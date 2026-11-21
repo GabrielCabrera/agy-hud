@@ -45,6 +45,11 @@ Q2_PCT=-1
 Q2_RST=0
 Q2_LBL="$AGY_HUD_WEEKLY_LABEL"
 VCS_TYPE=""
+VCS_BRANCH=""
+VCS_DIRTY="false"
+AGENT_NAME=""
+VIM_MODE=""
+QUEUED=0
 CWD=""
 TERM_W=180
 
@@ -55,6 +60,9 @@ _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
   @sh "CONFIRM=\(.tool_confirmation_pending // false)",
   @sh "MODE=\(.cycle_mode // "normal")",
   @sh "SANDBOX=\(.sandbox.enabled // false)",
+  @sh "AGENT_NAME=\(.agent.name // "")",
+  @sh "VIM_MODE=\(.vim.mode // "")",
+  @sh "QUEUED=\(.pending_input_count // 0 | floor)",
   @sh "MODEL=\(.model.display_name // .model.id // "No Model")",
   @sh "EFFORT=\(.model.effort // "")",
   @sh "CTX_PCT=\(.context_window.used_percentage // 0 | floor)",
@@ -71,23 +79,29 @@ _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
    ($qo | keys_unsorted) as $keys |
    (.model.display_name // .model.id // "") as $m |
    ($m | ascii_downcase) as $ml |
-   ([ $keys[] | select(test("^gemini-.+-weekly$")) ] | first // "") as $spec_wk |
-   (if $spec_wk != "" then ($spec_wk | split("-") | .[-2] // $wk_lbl | if length <= 4 then . else $wk_lbl end) else $wk_lbl end) as $spec_lbl |
-   (if $spec_wk != "" then ($spec_wk | split("-")[1] // "") else "" end) as $spec_tok |
-   if ($ml | test("orchestrator")) then
+   ([ $keys[] | select(test("^gemini-.+-weekly$"))
+      | { key: ., tok: (split("-")[1] // "") }
+      | .tok as $t
+      | select($t != "" and ($ml | contains($t))) ]
+    | first // null) as $matched_spec |
+   (if $matched_spec != null then
+      ($matched_spec.tok | if length <= 4 then . else .[0:3] end)
+    else $wk_lbl end) as $spec_lbl |
+   if ($ml | test("claude|opus|sonnet|gpt")) and ($qo | has("3p-5h") or has("3p-weekly")) then
+     { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
+       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk_lbl }
+   elif ($ml | test("orchestrator|gemini")) then
      { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
-       k2: (if $spec_wk != "" then $spec_wk elif ($qo | has("gemini-weekly")) then "gemini-weekly" else "" end),
-       l2: (if $spec_wk != "" then $spec_lbl else $wk_lbl end) }
-   elif ($ml | test("gemini")) then
-     if ($spec_wk != "" and $spec_tok != "" and ($ml | contains($spec_tok))) then
-       { k1: "gemini-5h", l1: "5h", k2: $spec_wk, l2: $spec_lbl }
-     else
-       { k1: "gemini-5h", l1: "5h", k2: "gemini-weekly", l2: $wk_lbl }
-     end
+       k2: (if $matched_spec != null then $matched_spec.key
+            elif ($qo | has("gemini-weekly")) then "gemini-weekly"
+            else "" end),
+       l2: (if $matched_spec != null then $spec_lbl else $wk_lbl end) }
    elif ($qo | has("3p-5h") or has("3p-weekly")) then
-     { k1: "3p-5h", l1: "3p", k2: "3p-weekly", l2: $wk_lbl }
-   elif ($qo | has("gemini-5h")) then
-     { k1: "gemini-5h", l1: "5h", k2: "gemini-weekly", l2: $wk_lbl }
+     { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
+       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk_lbl }
+   elif ($qo | has("gemini-5h") or has("gemini-weekly")) then
+     { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
+       k2: (if ($qo | has("gemini-weekly")) then "gemini-weekly" else "" end), l2: $wk_lbl }
    else
      { k1: ([ $keys[] | select(endswith("-5h")) ] | first // ""), l1: "5h",
        k2: ([ $keys[] | select(endswith("-weekly")) ] | first // ""), l2: $wk_lbl }
@@ -103,6 +117,8 @@ _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
   @sh "Q2_RST=\($q2r)",
   @sh "Q2_LBL=\($qmap.l2)",
   @sh "VCS_TYPE=\(.vcs.type // "")",
+  @sh "VCS_BRANCH=\(.vcs.branch // "")",
+  @sh "VCS_DIRTY=\(.vcs.dirty // false)",
   @sh "CWD=\(.workspace.current_dir // .cwd // "")",
   @sh "TERM_W=\(.terminal_width // 180 | floor)"
 ' 2>/dev/null)" || true
@@ -150,6 +166,8 @@ case "$AGY_HUD_ICONS" in
     ICO_ROBOT="sub:"
     ICO_TASKS="tasks:"
     ICO_DOC="docs:"
+    ICO_QUEUE="q:"
+    ICO_AGENT="@"
     ICO_TIMER="@"
     ICO_CAL="wk:"
     ICO_BAT_100="Q"
@@ -176,6 +194,8 @@ case "$AGY_HUD_ICONS" in
     ICO_ROBOT=$'\xe2\x97\x88'             # U+25C8
     ICO_TASKS=$'\xe2\x98\xb0'             # U+2630
     ICO_DOC=$'\xe2\x96\xa4'               # U+25A4
+    ICO_QUEUE=$'\xc2\xbb'                 # U+00BB
+    ICO_AGENT="@"
     ICO_TIMER=$'\xe2\x97\xb7'             # U+25F7
     ICO_CAL=$'\xe2\x96\xa6'               # U+25A6
     ICO_BAT_100=$'\xe2\x96\x88'           # U+2588
@@ -202,6 +222,8 @@ case "$AGY_HUD_ICONS" in
     ICO_ROBOT=$'\xf3\xb0\x9a\xa9'         # U+F06A9
     ICO_TASKS=$'\xef\x82\xae'             # U+F0AE
     ICO_DOC=$'\xef\x85\x9c'               # U+F15C
+    ICO_QUEUE=$'\xef\x84\x81'             # U+F101
+    ICO_AGENT="@"
     ICO_TIMER=$'\xef\x89\x92'             # U+F252
     ICO_CAL=$'\xef\x81\xb3'               # U+F073
     ICO_BAT_100=$'\xef\x89\x80'           # U+F240
@@ -247,16 +269,18 @@ if [[ "$CONFIRM" == "true" ]]; then
   STATE_BADGE="${BOLD}${YLW}${ICO_WARN} CONFIRM TOOL${RST}"
 else
   case "$STATE" in
-    idle)      STATE_BADGE="${GRN}${ICO_READY} READY${RST}" ;;
-    working)   STATE_BADGE="${CYN}${ICO_THINK} THINKING${RST}" ;;
-    tool_use)  STATE_BADGE="${MAG}${ICO_TOOL} TOOL${RST}" ;;
-    reviewing) STATE_BADGE="${BLU}${ICO_REV} REVIEW${RST}" ;;
-    error)     STATE_BADGE="${RED}${ICO_ERR} ERROR${RST}" ;;
-    *)         STATE_BADGE="${DIM}${ICO_IDLE} ${STATE_UP}${RST}" ;;
+    idle)           STATE_BADGE="${GRN}${ICO_READY} READY${RST}" ;;
+    working)        STATE_BADGE="${CYN}${ICO_THINK} THINKING${RST}" ;;
+    tool_use)       STATE_BADGE="${MAG}${ICO_TOOL} TOOL${RST}" ;;
+    reviewing)      STATE_BADGE="${BLU}${ICO_REV} REVIEW${RST}" ;;
+    initializing)   STATE_BADGE="${CYN}${ICO_THINK} INIT${RST}" ;;
+    authenticating) STATE_BADGE="${YLW}${ICO_WARN} AUTH${RST}" ;;
+    error)          STATE_BADGE="${RED}${ICO_ERR} ERROR${RST}" ;;
+    *)              STATE_BADGE="${DIM}${ICO_IDLE} ${STATE_UP}${RST}" ;;
   esac
 fi
 
-# 2. Mode & Sandbox Indicator
+# 2. Mode, Vim & Sandbox Indicator
 case "$MODE" in
   plan)         MODE_BADGE="${BLU}PLAN${RST}" ;;
   auto)         MODE_BADGE="${YLW}AUTO${RST}" ;;
@@ -264,13 +288,33 @@ case "$MODE" in
   *)            MODE_BADGE="${DIM}STD${RST}" ;;
 esac
 
+VIM_BADGE=""
+if [[ -n "$VIM_MODE" ]]; then
+  case "$VIM_MODE" in
+    NORMAL)        VIM_BADGE=" ${BLU}[NOR]${RST}" ;;
+    INSERT)        VIM_BADGE=" ${GRN}[INS]${RST}" ;;
+    VISUAL)        VIM_BADGE=" ${MAG}[VIS]${RST}" ;;
+    "VISUAL LINE") VIM_BADGE=" ${MAG}[V-L]${RST}" ;;
+    *)             VIM_BADGE=" ${DIM}[${VIM_MODE}]${RST}" ;;
+  esac
+fi
+
 if [[ "$SANDBOX" == "true" ]]; then
   SBX_ICON="${GRN}${ICO_SBX_ON}${RST}"
 else
   SBX_ICON="${YLW}${ICO_SBX_OFF}${RST}"
 fi
 
-# 2b. Model Label (adapt to terminal width and append effort if missing from display_name)
+# 2b. Custom Agent & Model Label (adapt to terminal width and append effort if missing from display_name)
+AGENT_SEG=""
+if [[ -n "$AGENT_NAME" ]]; then
+  AGENT_DISP="$AGENT_NAME"
+  if (( TERM_W < 100 && ${#AGENT_DISP} > 14 )); then
+    AGENT_DISP="${AGENT_DISP:0:13}~"
+  fi
+  AGENT_SEG="${CYN}${ICO_AGENT}${AGENT_DISP}${RST} ${DIM}${SEP}${RST} "
+fi
+
 MODEL_DSP="$MODEL"
 if (( TERM_W < 100 )); then
   MODEL_DSP="${MODEL%% (*}"
@@ -323,32 +367,41 @@ if (( CACHE_PCT >= 0 && TERM_W >= 100 )); then
   CTX_INFO+=" ${CYN}${ICO_CACHE}${CACHE_PCT}%${RST}"
 fi
 
-# 4. Cached Git Branch (TTL in TMPDIR isolated per UID, lock-free via --no-optional-locks, skipped on narrow terminals)
+# 4. VCS Status (native payload fast path with lock-free TTL-cached git fallback, skipped on narrow terminals)
 GIT_INFO=""
-if (( TERM_W >= 100 )) && [[ -n "$CWD" && -d "$CWD" && ( "$VCS_TYPE" == "git" || -z "$VCS_TYPE" ) ]] && command -v git >/dev/null 2>&1; then
-  CACHE_DIR="${TMPDIR:-/tmp}"
-  CACHE_DIR="${CACHE_DIR%/}"
-  CACHE_KEY="${CWD//[^a-zA-Z0-9_-]/_}_${AGY_HUD_ICONS}_${NO_COLOR:+nc}"
-  CACHE_FILE="${CACHE_DIR}/agy_hud_git_${UID}_${CACHE_KEY}"
-  NOW="${EPOCHSECONDS:-$(date +%s)}"
-  CACHE_MTIME=0
-  if [[ -f "$CACHE_FILE" ]]; then
-    CACHE_MTIME="$(file_mtime "$CACHE_FILE")"
-  fi
-  if [[ -f "$CACHE_FILE" ]] && (( AGY_HUD_GIT_TTL > 0 && NOW - CACHE_MTIME < AGY_HUD_GIT_TTL )); then
-    GIT_INFO="$(< "$CACHE_FILE")"
-  else
-    if BRANCH="$(git --no-optional-locks -C "$CWD" symbolic-ref --short HEAD 2>/dev/null || git --no-optional-locks -C "$CWD" rev-parse --short HEAD 2>/dev/null)"; then
-      DIRTY=""
-      [[ -n "$(git --no-optional-locks -C "$CWD" status --porcelain -uno 2>/dev/null | head -n 1)" ]] && DIRTY="*"
-      GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${BRANCH}${YLW}${DIRTY}${RST}"
+if (( TERM_W >= 100 )); then
+  if [[ -n "$VCS_BRANCH" ]]; then
+    DIRTY=""
+    [[ "$VCS_DIRTY" == "true" ]] && DIRTY="*"
+    GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${VCS_BRANCH}${YLW}${DIRTY}${RST}"
+  elif [[ -n "$CWD" && -d "$CWD" && ( "$VCS_TYPE" == "git" || -z "$VCS_TYPE" ) ]] && command -v git >/dev/null 2>&1; then
+    CACHE_DIR="${TMPDIR:-/tmp}"
+    CACHE_DIR="${CACHE_DIR%/}"
+    CACHE_KEY="${CWD//[^a-zA-Z0-9_-]/_}_${AGY_HUD_ICONS}_${NO_COLOR:+nc}"
+    CACHE_FILE="${CACHE_DIR}/agy_hud_git_${UID}_${CACHE_KEY}"
+    NOW="${EPOCHSECONDS:-$(date +%s)}"
+    CACHE_MTIME=0
+    if [[ -f "$CACHE_FILE" ]]; then
+      CACHE_MTIME="$(file_mtime "$CACHE_FILE")"
     fi
-    printf '%s' "$GIT_INFO" > "$CACHE_FILE" 2>/dev/null || true
+    if [[ -f "$CACHE_FILE" ]] && (( AGY_HUD_GIT_TTL > 0 && NOW - CACHE_MTIME < AGY_HUD_GIT_TTL )); then
+      GIT_INFO="$(< "$CACHE_FILE")"
+    else
+      if BRANCH="$(git --no-optional-locks -C "$CWD" symbolic-ref --short HEAD 2>/dev/null || git --no-optional-locks -C "$CWD" rev-parse --short HEAD 2>/dev/null)"; then
+        DIRTY=""
+        [[ -n "$(git --no-optional-locks -C "$CWD" status --porcelain -uno 2>/dev/null | head -n 1)" ]] && DIRTY="*"
+        GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${BRANCH}${YLW}${DIRTY}${RST}"
+      fi
+      printf '%s' "$GIT_INFO" > "$CACHE_FILE" 2>/dev/null || true
+    fi
   fi
 fi
 
 # 5. Optional Counters & Multi-Pool Quota Badges
 EXTRAS=""
+if (( QUEUED > 0 )); then
+  EXTRAS+=" ${DIM}${SEP}${RST} ${YLW}${ICO_QUEUE}${QUEUED}${RST}"
+fi
 if (( TERM_W >= 100 )); then
   (( SUB_TOT > 0 )) && EXTRAS+=" ${DIM}${SEP}${RST} ${CYN}${ICO_ROBOT}${RST} ${SUB_RUN}/${SUB_TOT}"
   (( TASKS > 0 ))   && EXTRAS+=" ${DIM}${SEP}${RST} ${YLW}${ICO_TASKS}${RST} ${TASKS}"
@@ -401,7 +454,7 @@ if (( Q2_PCT >= 0 )) && { (( TERM_W >= 130 || Q2_PCT <= 15 )) || { (( TERM_W >= 
 fi
 
 # Output final single-line status
-printf "%s %s %s %s%s%s %s %s%s%s %s%s%s\n" \
-  "$STATE_BADGE" "$SBX_ICON" "$MODE_BADGE" \
-  "$DIM" "$SEP" "$RST" "$MODEL_DSP" \
+printf "%s %s %s%s %s%s%s %s%s %s%s%s %s%s%s\n" \
+  "$STATE_BADGE" "$SBX_ICON" "$MODE_BADGE" "$VIM_BADGE" \
+  "$DIM" "$SEP" "$RST" "$AGENT_SEG" "$MODEL_DSP" \
   "$DIM" "$SEP" "$RST" "$CTX_INFO" "$GIT_INFO" "$EXTRAS"

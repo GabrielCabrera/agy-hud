@@ -32,8 +32,9 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 ## Features
 
 - **Single-pass `jq` parsing:** Extracts all JSON telemetry in one invocation using `@sh` quoting and pure-Bash rendering without redundant subshells.
-- **Lock-free cached Git status:** Uses `git --no-optional-locks` with a per-user configurable TTL cache (`AGY_HUD_GIT_TTL`, default `5s`) so status refreshes never contend on `.git/index.lock`.
-- **Dynamic quota-pool routing:** Automatically discovers `*-5h`, `*-weekly`, and specialized model quota pools directly from `.quota`, showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%`).
+- **Native VCS fast path with lock-free Git fallback:** Uses `.vcs.branch` and `.vcs.dirty` directly from the payload when provided (zero subprocesses; supports `git`, `jj`, and `hg`), falling back to `git --no-optional-locks` with a per-user configurable TTL cache (`AGY_HUD_GIT_TTL`, default `5s`).
+- **Family-aware quota-pool routing:** Matches `*-5h`, `*-weekly`, specialized model pools (such as Argon), 3P (Claude/GPT), and `Orchestrator` planner pairings directly from `.quota`, showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%`).
+- **Conditional workflow telemetry (zero noise when inactive):** Automatically displays Vim editing mode (`[NOR]`/`[INS]`/`[VIS]`/`[V-L]`), custom `--agent` handle (`@name`, truncated cleanly on narrow terminals), queued prompt counter (`»N` / `q:N`), and `INIT`/`AUTH` lifecycle badges when present in the JSON payload.
 - **Prompt cache hit rate:** Displays cache-read percentage (`⚡︎XX%`) when prompt caching metadata is present.
 - **Responsive 3-tier layout:** Adapts progress bars, model labels, Git info, subagent/task/artifact counters, and weekly quota badges at `>= 130`, `100–129`, and `< 100` columns.
 - **Icon presets & `NO_COLOR`:** Supports `nerd` (default for status bar), `unicode` (default for macOS-safe window titles), and strict 7-bit `ascii`, plus [`NO_COLOR`](https://no-color.org/).

@@ -139,8 +139,9 @@ run_suite() {
   # 7. Dynamic orchestrator specialized quota pool discovery
   out="$("$STATUSLINE" < "${FIXTURES}/orchestrator_specialized_quota.json")"
   assert_contains "orch primary" "65% (5h)" "$out"
-  assert_contains "orch dynamic alt pool" "20% (alt)" "$out"
-  assert_contains "orch alt timer" "1d0h" "$out"
+  assert_contains "orch dynamic alt pool" "20% (arg)" "$out"
+  assert_not_contains "orch strips internal wtu token" "wtu" "$out"
+  assert_contains "orch arg timer" "1d0h" "$out"
 
   # 8. Malformed JSON and empty stdin fallback
   out="$("$STATUSLINE" < "${FIXTURES}/malformed.json")"
@@ -195,6 +196,64 @@ run_suite() {
     out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii AGY_HUD_GIT_TTL=0 "$STATUSLINE" <<< "$payload")"
     assert_contains "git dirty star" "git: main*" "$out"
   fi
+
+  # 11. Orchestrator (Neon) ignores unmatching Argon pool and uses gemini-weekly
+  out="$("$STATUSLINE" < "${FIXTURES}/orchestrator_neon_quota.json")"
+  assert_contains "orch neon primary" "97% (5h)" "$out"
+  assert_contains "orch neon weekly" "82% (wk)" "$out"
+  assert_not_contains "orch neon ignores wtu" "wtu" "$out"
+  assert_not_contains "orch neon ignores arg" "arg" "$out"
+
+  # 12. Orchestrator with 3P (Claude) planner routes to 3p-5h and 3p-weekly
+  out="$("$STATUSLINE" < "${FIXTURES}/orchestrator_3p_quota.json")"
+  assert_contains "orch 3p primary" "45% (3p)" "$out"
+  assert_contains "orch 3p weekly" "60% (wk)" "$out"
+  assert_not_contains "orch 3p avoids gemini 5h" "(5h)" "$out"
+  assert_not_contains "orch 3p avoids arg" "(arg)" "$out"
+
+  # 13. Standalone Gemini 4 Argon routes to specialized Argon pool
+  payload="$(jq -c '.model = { "id": "gemini-4-argon-high", "display_name": "Gemini 4 Argon (High)" }' "${FIXTURES}/orchestrator_neon_quota.json")"
+  out="$("$STATUSLINE" <<< "$payload")"
+  assert_contains "argon standalone primary" "97% (5h)" "$out"
+  assert_contains "argon standalone weekly" "100% (arg)" "$out"
+
+  # 14. Conditional Vim mode, custom agent, queued prompts, and native VCS fast path
+  out="$("$STATUSLINE" < "${FIXTURES}/vim_agent_queue_vcs.json")"
+  assert_contains "custom agent handle" "@jarvis" "$out"
+  assert_contains "vim visual line badge" "[V-L]" "$out"
+  assert_contains "native vcs branch" "feat/hud-v1.1" "$out"
+  assert_contains "native vcs dirty star" $'\033[33m*' "$out"
+  assert_contains "nerd queued prompt badge" $'\xef\x84\x812' "$out"
+
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=unicode "$STATUSLINE" < "${FIXTURES}/vim_agent_queue_vcs.json")"
+  assert_no_ansi "unicode vim/queue NO_COLOR" "$out"
+  assert_contains "unicode vcs dirty branch" "feat/hud-v1.1*" "$out"
+  assert_contains "unicode queued prompt badge" $'\xc2\xbb2' "$out"
+
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" < "${FIXTURES}/vim_agent_queue_vcs.json")"
+  assert_no_ansi "ascii vim/queue NO_COLOR" "$out"
+  assert_pure_ascii "ascii vim/queue pure bytes" "$out"
+  assert_contains "ascii custom agent handle" "@jarvis" "$out"
+  assert_contains "ascii vim visual line badge" "[V-L]" "$out"
+  assert_contains "ascii vcs dirty branch" "git: feat/hud-v1.1*" "$out"
+  assert_contains "ascii queued prompt badge" "q:2" "$out"
+
+  payload="$(jq -c '.vim.mode = "NORMAL"' "${FIXTURES}/vim_agent_queue_vcs.json")"
+  assert_contains "vim NORMAL badge" "[NOR]" "$("$STATUSLINE" <<< "$payload")"
+  payload="$(jq -c '.vim.mode = "INSERT"' "${FIXTURES}/vim_agent_queue_vcs.json")"
+  assert_contains "vim INSERT badge" "[INS]" "$("$STATUSLINE" <<< "$payload")"
+  payload="$(jq -c '.vim.mode = "VISUAL"' "${FIXTURES}/vim_agent_queue_vcs.json")"
+  assert_contains "vim VISUAL badge" "[VIS]" "$("$STATUSLINE" <<< "$payload")"
+
+  payload="$(jq -c '.terminal_width = 85 | .agent.name = "very-long-custom-agent-name"' "${FIXTURES}/vim_agent_queue_vcs.json")"
+  out="$("$STATUSLINE" <<< "$payload")"
+  assert_contains "narrow truncated agent handle" "@very-long-cus~" "$out"
+
+  # 15. Explicit initializing and authenticating lifecycle states
+  payload="$(jq -c '.agent_state = "initializing"' "${FIXTURES}/idle.json")"
+  assert_contains "initializing state badge" "INIT" "$("$STATUSLINE" <<< "$payload")"
+  payload="$(jq -c '.agent_state = "authenticating"' "${FIXTURES}/idle.json")"
+  assert_contains "authenticating state badge" "AUTH" "$("$STATUSLINE" <<< "$payload")"
 }
 
 run_installer_tests() {

@@ -1,0 +1,20 @@
+{
+  "agent_state": "working",
+  "tool_confirmation_pending": false,
+  "cycle_mode": "auto",
+  "sandbox": { "enabled": true },
+  "agent": { "name": "jarvis" },
+  "vim": { "mode": "VISUAL LINE" },
+  "pending_input_count": 2,
+  "vcs": { "type": "jj", "branch": "feat/hud-v1.1", "dirty": true },
+  "model": { "id": "gemini-4-neon-high", "display_name": "Gemini 4 Neon (High)" },
+  "context_window": { "used_percentage": 40 },
+  "exceeds_200k_tokens": false,
+  "subagents": [],
+  "quota": {
+    "gemini-5h": { "remaining_fraction": 0.90, "reset_in_seconds": 14400 },
+    "gemini-weekly": { "remaining_fraction": 0.85, "reset_in_seconds": 432000 }
+  },
+  "workspace": { "project_dir": "/tmp/jarvis", "current_dir": "/tmp/jarvis" },
+  "terminal_width": 160
+}

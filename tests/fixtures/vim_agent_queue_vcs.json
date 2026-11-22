@@ -3,7 +3,7 @@
   "tool_confirmation_pending": false,
   "cycle_mode": "auto",
   "sandbox": { "enabled": true },
-  "agent": { "name": "jarvis" },
+  "agent": { "name": "reviewer" },
   "vim": { "mode": "VISUAL LINE" },
   "pending_input_count": 2,
   "vcs": { "type": "jj", "branch": "feat/hud-v1.1", "dirty": true },
@@ -15,6 +15,6 @@
     "gemini-5h": { "remaining_fraction": 0.90, "reset_in_seconds": 14400 },
     "gemini-weekly": { "remaining_fraction": 0.85, "reset_in_seconds": 432000 }
   },
-  "workspace": { "project_dir": "/tmp/jarvis", "current_dir": "/tmp/jarvis" },
+  "workspace": { "project_dir": "/tmp/demo-project", "current_dir": "/tmp/demo-project" },
   "terminal_width": 160
 }

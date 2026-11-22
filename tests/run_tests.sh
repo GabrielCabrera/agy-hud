@@ -10,7 +10,8 @@ FIXTURES="${ROOT_DIR}/tests/fixtures"
 TMP_TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_TEST_DIR"' EXIT
 export TMPDIR="${TMP_TEST_DIR}/tmp"
-mkdir -p "$TMPDIR"
+export XDG_CACHE_HOME="${TMP_TEST_DIR}/cache"
+mkdir -p "$TMPDIR" "$XDG_CACHE_HOME"
 
 PASS=0
 FAIL=0
@@ -69,6 +70,17 @@ assert_pure_ascii() {
   else
     pass
   fi
+}
+
+file_mode() {
+  case "${OSTYPE:-}" in
+    darwin*|freebsd*|openbsd*|netbsd*)
+      stat -f %Lp "$1" 2>/dev/null || echo ""
+      ;;
+    *)
+      stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null || echo ""
+      ;;
+  esac
 }
 
 run_suite() {
@@ -219,7 +231,7 @@ run_suite() {
 
   # 14. Conditional Vim mode, custom agent, queued prompts, and native VCS fast path
   out="$("$STATUSLINE" < "${FIXTURES}/vim_agent_queue_vcs.json")"
-  assert_contains "custom agent handle" "@jarvis" "$out"
+  assert_contains "custom agent handle" "@reviewer" "$out"
   assert_contains "vim visual line badge" "[V-L]" "$out"
   assert_contains "native vcs branch" "feat/hud-v1.1" "$out"
   assert_contains "native vcs dirty star" $'\033[33m*' "$out"
@@ -233,7 +245,7 @@ run_suite() {
   out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" < "${FIXTURES}/vim_agent_queue_vcs.json")"
   assert_no_ansi "ascii vim/queue NO_COLOR" "$out"
   assert_pure_ascii "ascii vim/queue pure bytes" "$out"
-  assert_contains "ascii custom agent handle" "@jarvis" "$out"
+  assert_contains "ascii custom agent handle" "@reviewer" "$out"
   assert_contains "ascii vim visual line badge" "[V-L]" "$out"
   assert_contains "ascii vcs dirty branch" "git: feat/hud-v1.1*" "$out"
   assert_contains "ascii queued prompt badge" "q:2" "$out"
@@ -254,6 +266,110 @@ run_suite() {
   assert_contains "initializing state badge" "INIT" "$("$STATUSLINE" <<< "$payload")"
   payload="$(jq -c '.agent_state = "authenticating"' "${FIXTURES}/idle.json")"
   assert_contains "authenticating state badge" "AUTH" "$("$STATUSLINE" <<< "$payload")"
+
+  # 16. Zero-eval command injection & non-object JSON defense
+  local pwn_marker inject_payload
+  pwn_marker="${TMP_TEST_DIR}/pwned"
+  inject_payload="$(jq -nc --arg p "$pwn_marker" '{
+    agent_state: ["x", ("touch " + $p)],
+    cycle_mode: ["y", ("touch " + $p)],
+    model: { display_name: ["m", ("touch " + $p)], effort: ["e", ("touch " + $p)] },
+    agent: { name: ["a", ("touch " + $p)] },
+    vim: { mode: ["v", ("touch " + $p)] },
+    vcs: { type: ["git", ("touch " + $p)], branch: ["main", ("touch " + $p)], dirty: ["true"] },
+    workspace: { current_dir: ["c", ("touch " + $p)], project_dir: ["p", ("touch " + $p)] },
+    conversation_title: ["t", ("touch " + $p)],
+    sandbox: "invalid",
+    quota: "invalid",
+    subagents: "invalid"
+  }')"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$inject_payload")"
+  assert_contains "injection payload safe statusline fallback" "READY" "$out"
+  assert_contains "injection payload safe model fallback" "No Model" "$out"
+  if [[ ! -e "$pwn_marker" ]]; then
+    pass
+  else
+    fail "statusline command injection succeeded via JSON array"
+  fi
+
+  out="$("$TITLE_BIN" <<< "$inject_payload")"
+  assert_contains "injection payload safe title fallback" "agy [STD]" "$out"
+  if [[ ! -e "$pwn_marker" ]]; then
+    pass
+  else
+    fail "title command injection succeeded via JSON array"
+  fi
+
+  for non_obj in '[]' 'null' '"hello"' '123'; do
+    out="$(NO_COLOR=1 "$STATUSLINE" <<< "$non_obj")"
+    assert_contains "non-object ${non_obj} statusline fallback" "READY" "$out"
+    out="$("$TITLE_BIN" <<< "$non_obj")"
+    assert_contains "non-object ${non_obj} title fallback" "agy [STD]" "$out"
+  done
+
+  # 17. ANSI CSI/OSC and ASCII control-character sanitization
+  local dirty_payload line_cnt
+  dirty_payload="$(printf '{"agent_state":"working","agent":{"name":"\\u001b[31mEvilAgent\\u001b[0m\\nTwo\\r"},"model":{"display_name":"\\u001b[32mNeon\\u001b[0m\\nModel"},"vcs":{"type":"git","branch":"feat/\\u001b[31mred\\u001b[0m\\nline"},"conversation_title":"\\u001b]0;spoof\\u0007Clean\\nTitle","workspace":{"project_dir":"/tmp/app"}}')"
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" <<< "$dirty_payload")"
+  assert_no_ansi "sanitized statusline strips CSI" "$out"
+  assert_contains "sanitized agent name" "@EvilAgentTwo" "$out"
+  assert_contains "sanitized model name" "NeonModel" "$out"
+  assert_contains "sanitized branch name" "feat/redline" "$out"
+  line_cnt="$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+  if [[ "$line_cnt" -eq 1 ]]; then
+    pass
+  else
+    fail "sanitized statusline emitted multiple lines ($line_cnt)"
+  fi
+
+  out="$("$TITLE_BIN" <<< "$dirty_payload")"
+  assert_no_ansi "sanitized title strips OSC" "$out"
+  assert_not_contains "sanitized title drops OSC payload" "spoof" "$out"
+  assert_contains "sanitized title preserves readable text" "CleanTitle" "$out"
+
+  # 18. Private 0700/0600 Git cache permissions & symlink defense
+  if command -v git >/dev/null 2>&1; then
+    local cache_dir cache_repo cache_key cache_file decoy dir_mode file_perm cache_payload
+    cache_repo="${TMP_TEST_DIR}/cache-git-repo"
+    mkdir -p "$cache_repo"
+    git -C "$cache_repo" init -q -b main
+    git -C "$cache_repo" config user.name "CI"
+    git -C "$cache_repo" config user.email "ci@example.com"
+    printf 'cache\n' > "${cache_repo}/file.txt"
+    git -C "$cache_repo" add file.txt
+    git -C "$cache_repo" commit -q -m "init"
+    printf 'dirty\n' >> "${cache_repo}/file.txt"
+
+    cache_payload="$(jq -c --arg d "$cache_repo" '.workspace.current_dir = $d | .cwd = $d' "${FIXTURES}/idle.json")"
+    out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii AGY_HUD_GIT_TTL=60 "$STATUSLINE" <<< "$cache_payload")"
+    assert_contains "private cache git branch" "git: main*" "$out"
+
+    cache_dir="${XDG_CACHE_HOME}/agy-hud"
+    dir_mode="$(file_mode "$cache_dir")"
+    if [[ "$dir_mode" == "700" ]]; then
+      pass
+    else
+      fail "cache directory mode expected 700, got '${dir_mode}'"
+    fi
+
+    cache_key="${cache_repo//[^a-zA-Z0-9_-]/_}_ascii_nc"
+    cache_file="${cache_dir}/git_${cache_key}"
+    file_perm="$(file_mode "$cache_file")"
+    if [[ "$file_perm" == "600" ]]; then
+      pass
+    else
+      fail "cache file mode expected 600, got '${file_perm}'"
+    fi
+
+    decoy="${TMP_TEST_DIR}/poisoned_branch"
+    printf ' | git: POISONED_BRANCH' > "$decoy"
+    rm -f "$cache_file"
+    ln -s "$decoy" "$cache_file"
+
+    out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii AGY_HUD_GIT_TTL=60 "$STATUSLINE" <<< "$cache_payload")"
+    assert_not_contains "symlink cache ignored" "POISONED_BRANCH" "$out"
+    assert_contains "symlink cache recovers real git branch" "git: main*" "$out"
+  fi
 }
 
 run_installer_tests() {

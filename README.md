@@ -31,8 +31,8 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 ## Features
 
-- **Single-pass `jq` parsing:** Extracts all JSON telemetry in one invocation using `@sh` quoting and pure-Bash rendering without redundant subshells.
-- **Native VCS fast path with lock-free Git fallback:** Uses `.vcs.branch` and `.vcs.dirty` directly from the payload when provided (zero subprocesses; supports `git`, `jj`, and `hg`), falling back to `git --no-optional-locks` with a per-user configurable TTL cache (`AGY_HUD_GIT_TTL`, default `5s`).
+- **Single-pass zero-`eval` `jq` parsing:** Extracts and type-checks all JSON telemetry in one invocation, stripping ANSI/control sequences with pure-Bash rendering and no `eval`.
+- **Native VCS fast path with hardened Git fallback:** Uses `.vcs.branch` and `.vcs.dirty` directly from the payload when provided (zero subprocesses; supports `git`, `jj`, and `hg`), falling back to `git --no-optional-locks` with a private `0700`/`0600` atomic TTL cache (`AGY_HUD_GIT_TTL`, default `5s`).
 - **Family-aware quota-pool routing:** Matches `*-5h`, `*-weekly`, specialized model pools (such as Argon), 3P (Claude/GPT), and `Orchestrator` planner pairings directly from `.quota`, showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%`).
 - **Conditional workflow telemetry (zero noise when inactive):** Automatically displays Vim editing mode (`[NOR]`/`[INS]`/`[VIS]`/`[V-L]`), custom `--agent` handle (`@name`, truncated cleanly on narrow terminals), queued prompt counter (`»N` / `q:N`), and `INIT`/`AUTH` lifecycle badges when present in the JSON payload.
 - **Prompt cache hit rate:** Displays cache-read percentage (`⚡︎XX%`) when prompt caching metadata is present.

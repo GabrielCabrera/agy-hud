@@ -5,7 +5,7 @@ set -euo pipefail
 if (( BASH_VERSINFO[0] < 5 )) && [[ -z "${AGY_HUD_NO_REEXEC:-}" ]]; then
   for _agy_bash in /opt/homebrew/bin/bash /usr/local/bin/bash /home/linuxbrew/.linuxbrew/bin/bash; do
     if [[ -x "$_agy_bash" ]]; then
-      exec "$_agy_bash" "$0" "$@"
+      AGY_HUD_NO_REEXEC=1 exec "$_agy_bash" "$0" "$@"
     fi
   done
 fi
@@ -22,30 +22,68 @@ if [[ -z "${AGY_HUD_TITLE_ICONS:-}" && "$_title_icons" == "nerd" ]]; then
 fi
 
 # Fallback defaults in case stdin is empty or malformed
-PROJ="agy"
-STATE="idle"
-STATE_UP="IDLE"
-CONFIRM="false"
-MODE="normal"
-SUB_RUN=0
-CTX_PCT=0
-OVER_200K="false"
-TITLE=""
+reset_defaults() {
+  PROJ="agy"
+  STATE="idle"
+  STATE_UP="IDLE"
+  CONFIRM="false"
+  MODE="normal"
+  SUB_RUN=0
+  CTX_PCT=0
+  OVER_200K="false"
+  TITLE=""
+}
+reset_defaults
 
-# Single-pass jq extraction using @sh for safe eval
-_parsed="$(jq -r '
-  @sh "PROJ=\((.workspace.project_dir // .cwd // "agy") | rtrimstr("/") | split("/") | last | if . == "" then "agy" else . end)",
-  @sh "STATE=\(.agent_state // "idle")",
-  @sh "STATE_UP=\(.agent_state // "idle" | ascii_upcase)",
-  @sh "CONFIRM=\(.tool_confirmation_pending // false)",
-  @sh "MODE=\(.cycle_mode // "normal")",
-  @sh "SUB_RUN=\([.subagents[]? | select(.status == "running")] | length)",
-  @sh "CTX_PCT=\(.context_window.used_percentage // 0 | floor)",
-  @sh "OVER_200K=\(.exceeds_200k_tokens // false)",
-  @sh "TITLE=\(.conversation_title // "")"
-' 2>/dev/null)" || true
-if [[ -n "$_parsed" ]]; then
-  eval "$_parsed"
+# Single-pass jq extraction with strict scalar coercion and control-char stripping (zero eval)
+if _parsed="$(jq -r '
+  def obj: if type == "object" then . else {} end;
+  def arr: if type == "array" then . else [] end;
+  def clean:
+    if type == "string" then
+      gsub("\u001b\\[[0-9;?]*[ -/]*[@-~]"; "")
+      | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "")
+      | gsub("[\\x00-\\x1f\\x7f]"; "")
+    elif type == "number" or type == "boolean" then tostring
+    else "" end;
+  def num($d): if type == "number" then floor else $d end;
+  def flag: if . == true then "true" else "false" end;
+
+  (. | obj) as $r |
+  ($r.workspace | obj) as $ws |
+  ($ws.project_dir | clean) as $pd |
+  ($r.cwd | clean) as $cw |
+  (if $pd != "" then $pd else $cw end | if . == "" then "agy" else (. | rtrimstr("/") | split("/") | last | if . == "" then "agy" else . end) end) as $proj |
+  (($r.agent_state | clean) | if . == "" then "idle" else . end) as $st |
+  [
+    $proj,
+    $st,
+    ($st | ascii_upcase),
+    ($r.tool_confirmation_pending | flag),
+    (($r.cycle_mode | clean) | if . == "" then "normal" else . end),
+    ([ ($r.subagents | arr)[] | obj | select(.status == "running") ] | length | tostring),
+    (($r.context_window | obj | .used_percentage) | num(0) | tostring),
+    ($r.exceeds_200k_tokens | flag),
+    ($r.conversation_title | clean),
+    "END"
+  ] | join("\n")
+' 2>/dev/null)" && [[ -n "$_parsed" ]]; then
+  _end=""
+  {
+    IFS= read -r PROJ || true
+    IFS= read -r STATE || true
+    IFS= read -r STATE_UP || true
+    IFS= read -r CONFIRM || true
+    IFS= read -r MODE || true
+    IFS= read -r SUB_RUN || true
+    IFS= read -r CTX_PCT || true
+    IFS= read -r OVER_200K || true
+    IFS= read -r TITLE || true
+    IFS= read -r _end || true
+  } <<< "$_parsed"
+  if [[ "$_end" != "END" ]]; then
+    reset_defaults
+  fi
 fi
 
 # Monochrome vector glyphs (UTF-8 hex escapes keep source pure ASCII and Bash 3.2 compatible)

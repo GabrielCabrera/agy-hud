@@ -5,7 +5,7 @@ set -euo pipefail
 if (( BASH_VERSINFO[0] < 5 )) && [[ -z "${AGY_HUD_NO_REEXEC:-}" ]]; then
   for _agy_bash in /opt/homebrew/bin/bash /usr/local/bin/bash /home/linuxbrew/.linuxbrew/bin/bash; do
     if [[ -x "$_agy_bash" ]]; then
-      exec "$_agy_bash" "$0" "$@"
+      AGY_HUD_NO_REEXEC=1 exec "$_agy_bash" "$0" "$@"
     fi
   done
 fi
@@ -24,106 +24,171 @@ case "$AGY_HUD_GIT_TTL" in
 esac
 
 # Fallback defaults in case stdin is empty or malformed
-STATE="idle"
-STATE_UP="IDLE"
-CONFIRM="false"
-MODE="normal"
-SANDBOX="false"
-MODEL="No Model"
-EFFORT=""
-CTX_PCT=0
-OVER_200K="false"
-CACHE_PCT=-1
-SUB_RUN=0
-SUB_TOT=0
-TASKS=0
-ARTIFACTS=0
-Q1_PCT=-1
-Q1_RST=0
-Q1_LBL="5h"
-Q2_PCT=-1
-Q2_RST=0
-Q2_LBL="$AGY_HUD_WEEKLY_LABEL"
-VCS_TYPE=""
-VCS_BRANCH=""
-VCS_DIRTY="false"
-AGENT_NAME=""
-VIM_MODE=""
-QUEUED=0
-CWD=""
-TERM_W=180
+reset_defaults() {
+  STATE="idle"
+  STATE_UP="IDLE"
+  CONFIRM="false"
+  MODE="normal"
+  SANDBOX="false"
+  MODEL="No Model"
+  EFFORT=""
+  CTX_PCT=0
+  OVER_200K="false"
+  CACHE_PCT=-1
+  SUB_RUN=0
+  SUB_TOT=0
+  TASKS=0
+  ARTIFACTS=0
+  Q1_PCT=-1
+  Q1_RST=0
+  Q1_LBL="5h"
+  Q2_PCT=-1
+  Q2_RST=0
+  Q2_LBL="$AGY_HUD_WEEKLY_LABEL"
+  VCS_TYPE=""
+  VCS_BRANCH=""
+  VCS_DIRTY="false"
+  AGENT_NAME=""
+  VIM_MODE=""
+  QUEUED=0
+  CWD=""
+  TERM_W=180
+}
+reset_defaults
 
-# Extract all fields in a single jq invocation using @sh for safe eval
-_parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
-  @sh "STATE=\(.agent_state // "idle")",
-  @sh "STATE_UP=\(.agent_state // "idle" | ascii_upcase)",
-  @sh "CONFIRM=\(.tool_confirmation_pending // false)",
-  @sh "MODE=\(.cycle_mode // "normal")",
-  @sh "SANDBOX=\(.sandbox.enabled // false)",
-  @sh "AGENT_NAME=\(.agent.name // "")",
-  @sh "VIM_MODE=\(.vim.mode // "")",
-  @sh "QUEUED=\(.pending_input_count // 0 | floor)",
-  @sh "MODEL=\(.model.display_name // .model.id // "No Model")",
-  @sh "EFFORT=\(.model.effort // "")",
-  @sh "CTX_PCT=\(.context_window.used_percentage // 0 | floor)",
-  @sh "OVER_200K=\(.exceeds_200k_tokens // false)",
-  ((.context_window.current_usage.cache_read_input_tokens // 0) as $cr |
-   ((.context_window.current_usage.input_tokens // 0) + (.context_window.current_usage.cache_creation_input_tokens // 0) + $cr) as $tot |
-   if $cr > 0 and $tot > 0 then ($cr * 100 / $tot | floor) else -1 end) as $cpct |
-  @sh "CACHE_PCT=\($cpct)",
-  @sh "SUB_RUN=\([.subagents[]? | select(.status == "running")] | length)",
-  @sh "SUB_TOT=\(.subagents // [] | length)",
-  @sh "TASKS=\(.task_count // 0 | floor)",
-  @sh "ARTIFACTS=\(.artifact_count // 0 | floor)",
-  ((.quota // {}) as $qo |
-   ($qo | keys_unsorted) as $keys |
-   (.model.display_name // .model.id // "") as $m |
-   ($m | ascii_downcase) as $ml |
-   ([ $keys[] | select(test("^gemini-.+-weekly$"))
-      | { key: ., tok: (split("-")[1] // "") }
-      | .tok as $t
-      | select($t != "" and ($ml | contains($t))) ]
-    | first // null) as $matched_spec |
-   (if $matched_spec != null then
-      ($matched_spec.tok | if length <= 4 then . else .[0:3] end)
-    else $wk_lbl end) as $spec_lbl |
-   if ($ml | test("claude|opus|sonnet|gpt")) and ($qo | has("3p-5h") or has("3p-weekly")) then
+# Single-pass jq extraction with strict scalar coercion and control-char stripping (zero eval)
+if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
+  def obj: if type == "object" then . else {} end;
+  def arr: if type == "array" then . else [] end;
+  def clean:
+    if type == "string" then
+      gsub("\u001b\\[[0-9;?]*[ -/]*[@-~]"; "")
+      | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "")
+      | gsub("[\\x00-\\x1f\\x7f]"; "")
+    elif type == "number" or type == "boolean" then tostring
+    else "" end;
+  def num($d): if type == "number" then floor else $d end;
+  def flag: if . == true then "true" else "false" end;
+
+  (. | obj) as $r |
+  ($wk_lbl | clean | if . == "" then "wk" else . end) as $wk |
+  (($r.agent_state | clean) | if . == "" then "idle" else . end) as $st |
+  ($r.model | obj) as $mo |
+  ($mo.display_name | clean) as $mdn |
+  ($mo.id | clean) as $mid |
+  (if $mdn != "" then $mdn elif $mid != "" then $mid else "No Model" end) as $mdl |
+  ($mdl | ascii_downcase) as $ml |
+  ($r.context_window | obj) as $ctxo |
+  ($ctxo.current_usage | obj) as $cu |
+  ($cu.cache_read_input_tokens | num(0)) as $cr |
+  (($cu.input_tokens | num(0)) + ($cu.cache_creation_input_tokens | num(0)) + $cr) as $tot |
+  (if $cr > 0 and $tot > 0 then ($cr * 100 / $tot | floor) else -1 end) as $cpct |
+  ($r.quota | obj) as $qo |
+  ($qo | keys_unsorted) as $keys |
+  ([ $keys[] | select(test("^gemini-.+-weekly$"))
+     | { key: ., tok: (split("-")[1] // "") }
+     | .tok as $t
+     | select($t != "" and ($ml | contains($t))) ]
+   | first // null) as $matched_spec |
+  (if $matched_spec != null then
+     ($matched_spec.tok | if length <= 4 then . else .[0:3] end | clean)
+   else $wk end) as $spec_lbl |
+  (if ($ml | test("claude|opus|sonnet|gpt")) and ($qo | has("3p-5h") or has("3p-weekly")) then
      { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
-       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk_lbl }
+       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
    elif ($ml | test("orchestrator|gemini")) then
      { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
        k2: (if $matched_spec != null then $matched_spec.key
             elif ($qo | has("gemini-weekly")) then "gemini-weekly"
             else "" end),
-       l2: (if $matched_spec != null then $spec_lbl else $wk_lbl end) }
+       l2: (if $matched_spec != null then $spec_lbl else $wk end) }
    elif ($qo | has("3p-5h") or has("3p-weekly")) then
      { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
-       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk_lbl }
+       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
    elif ($qo | has("gemini-5h") or has("gemini-weekly")) then
      { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
-       k2: (if ($qo | has("gemini-weekly")) then "gemini-weekly" else "" end), l2: $wk_lbl }
+       k2: (if ($qo | has("gemini-weekly")) then "gemini-weekly" else "" end), l2: $wk }
    else
      { k1: ([ $keys[] | select(endswith("-5h")) ] | first // ""), l1: "5h",
-       k2: ([ $keys[] | select(endswith("-weekly")) ] | first // ""), l2: $wk_lbl }
+       k2: ([ $keys[] | select(endswith("-weekly")) ] | first // ""), l2: $wk }
    end) as $qmap |
-  (if $qmap.k1 != "" and (.quota[$qmap.k1].remaining_fraction != null) then (.quota[$qmap.k1].remaining_fraction * 100 | floor) else -1 end) as $q1p |
-  (if $qmap.k1 != "" then (.quota[$qmap.k1].reset_in_seconds // 0 | floor) else 0 end) as $q1r |
-  (if $qmap.k2 != "" and (.quota[$qmap.k2].remaining_fraction != null) then (.quota[$qmap.k2].remaining_fraction * 100 | floor) else -1 end) as $q2p |
-  (if $qmap.k2 != "" then (.quota[$qmap.k2].reset_in_seconds // 0 | floor) else 0 end) as $q2r |
-  @sh "Q1_PCT=\($q1p)",
-  @sh "Q1_RST=\($q1r)",
-  @sh "Q1_LBL=\($qmap.l1)",
-  @sh "Q2_PCT=\($q2p)",
-  @sh "Q2_RST=\($q2r)",
-  @sh "Q2_LBL=\($qmap.l2)",
-  @sh "VCS_TYPE=\(.vcs.type // "")",
-  @sh "VCS_BRANCH=\(.vcs.branch // "")",
-  @sh "VCS_DIRTY=\(.vcs.dirty // false)",
-  @sh "CWD=\(.workspace.current_dir // .cwd // "")",
-  @sh "TERM_W=\(.terminal_width // 180 | floor)"
-' 2>/dev/null)" || true
-if [[ -n "$_parsed" ]]; then
-  eval "$_parsed"
+  (if $qmap.k1 != "" then ($qo[$qmap.k1] | obj) else {} end) as $q1o |
+  (if ($q1o.remaining_fraction | type) == "number" then ($q1o.remaining_fraction * 100 | floor) else -1 end) as $q1p |
+  ($q1o.reset_in_seconds | num(0)) as $q1r |
+  (if $qmap.k2 != "" then ($qo[$qmap.k2] | obj) else {} end) as $q2o |
+  (if ($q2o.remaining_fraction | type) == "number" then ($q2o.remaining_fraction * 100 | floor) else -1 end) as $q2p |
+  ($q2o.reset_in_seconds | num(0)) as $q2r |
+  ($r.vcs | obj) as $vcso |
+  ($r.workspace | obj) as $wso |
+  ($wso.current_dir | clean) as $wdir |
+  (if $wdir != "" then $wdir else ($r.cwd | clean) end) as $cwdv |
+  [
+    $st,
+    ($st | ascii_upcase),
+    ($r.tool_confirmation_pending | flag),
+    (($r.cycle_mode | clean) | if . == "" then "normal" else . end),
+    (($r.sandbox | obj | .enabled) | flag),
+    (($r.agent | obj | .name) | clean),
+    (($r.vim | obj | .mode) | clean),
+    ($r.pending_input_count | num(0) | tostring),
+    $mdl,
+    ($mo.effort | clean),
+    ($ctxo.used_percentage | num(0) | tostring),
+    ($r.exceeds_200k_tokens | flag),
+    ($cpct | tostring),
+    ([ ($r.subagents | arr)[] | obj | select(.status == "running") ] | length | tostring),
+    ($r.subagents | arr | length | tostring),
+    ($r.task_count | num(0) | tostring),
+    ($r.artifact_count | num(0) | tostring),
+    ($q1p | tostring),
+    ($q1r | tostring),
+    ($qmap.l1 | clean),
+    ($q2p | tostring),
+    ($q2r | tostring),
+    ($qmap.l2 | clean),
+    ($vcso.type | clean),
+    ($vcso.branch | clean),
+    ($vcso.dirty | flag),
+    $cwdv,
+    (($r.terminal_width | num(180)) | if . <= 0 then 180 else . end | tostring),
+    "END"
+  ] | join("\n")
+' 2>/dev/null)" && [[ -n "$_parsed" ]]; then
+  _end=""
+  {
+    IFS= read -r STATE || true
+    IFS= read -r STATE_UP || true
+    IFS= read -r CONFIRM || true
+    IFS= read -r MODE || true
+    IFS= read -r SANDBOX || true
+    IFS= read -r AGENT_NAME || true
+    IFS= read -r VIM_MODE || true
+    IFS= read -r QUEUED || true
+    IFS= read -r MODEL || true
+    IFS= read -r EFFORT || true
+    IFS= read -r CTX_PCT || true
+    IFS= read -r OVER_200K || true
+    IFS= read -r CACHE_PCT || true
+    IFS= read -r SUB_RUN || true
+    IFS= read -r SUB_TOT || true
+    IFS= read -r TASKS || true
+    IFS= read -r ARTIFACTS || true
+    IFS= read -r Q1_PCT || true
+    IFS= read -r Q1_RST || true
+    IFS= read -r Q1_LBL || true
+    IFS= read -r Q2_PCT || true
+    IFS= read -r Q2_RST || true
+    IFS= read -r Q2_LBL || true
+    IFS= read -r VCS_TYPE || true
+    IFS= read -r VCS_BRANCH || true
+    IFS= read -r VCS_DIRTY || true
+    IFS= read -r CWD || true
+    IFS= read -r TERM_W || true
+    IFS= read -r _end || true
+  } <<< "$_parsed"
+  if [[ "$_end" != "END" ]]; then
+    reset_defaults
+  fi
 fi
 
 # ANSI Colors (disabled cleanly when NO_COLOR is set)
@@ -367,7 +432,7 @@ if (( CACHE_PCT >= 0 && TERM_W >= 100 )); then
   CTX_INFO+=" ${CYN}${ICO_CACHE}${CACHE_PCT}%${RST}"
 fi
 
-# 4. VCS Status (native payload fast path with lock-free TTL-cached git fallback, skipped on narrow terminals)
+# 4. VCS Status (native payload fast path with private atomic TTL-cached git fallback, skipped on narrow terminals)
 GIT_INFO=""
 if (( TERM_W >= 100 )); then
   if [[ -n "$VCS_BRANCH" ]]; then
@@ -375,24 +440,52 @@ if (( TERM_W >= 100 )); then
     [[ "$VCS_DIRTY" == "true" ]] && DIRTY="*"
     GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${VCS_BRANCH}${YLW}${DIRTY}${RST}"
   elif [[ -n "$CWD" && -d "$CWD" && ( "$VCS_TYPE" == "git" || -z "$VCS_TYPE" ) ]] && command -v git >/dev/null 2>&1; then
-    CACHE_DIR="${TMPDIR:-/tmp}"
-    CACHE_DIR="${CACHE_DIR%/}"
-    CACHE_KEY="${CWD//[^a-zA-Z0-9_-]/_}_${AGY_HUD_ICONS}_${NO_COLOR:+nc}"
-    CACHE_FILE="${CACHE_DIR}/agy_hud_git_${UID}_${CACHE_KEY}"
-    NOW="${EPOCHSECONDS:-$(date +%s)}"
-    CACHE_MTIME=0
-    if [[ -f "$CACHE_FILE" ]]; then
-      CACHE_MTIME="$(file_mtime "$CACHE_FILE")"
-    fi
-    if [[ -f "$CACHE_FILE" ]] && (( AGY_HUD_GIT_TTL > 0 && NOW - CACHE_MTIME < AGY_HUD_GIT_TTL )); then
-      GIT_INFO="$(< "$CACHE_FILE")"
+    CACHE_BASE="${XDG_CACHE_HOME:-${HOME:+${HOME}/.cache}}"
+    if [[ -n "$CACHE_BASE" ]]; then
+      CACHE_DIR="${CACHE_BASE%/}/agy-hud"
     else
-      if BRANCH="$(git --no-optional-locks -C "$CWD" symbolic-ref --short HEAD 2>/dev/null || git --no-optional-locks -C "$CWD" rev-parse --short HEAD 2>/dev/null)"; then
-        DIRTY=""
-        [[ -n "$(git --no-optional-locks -C "$CWD" status --porcelain -uno 2>/dev/null | head -n 1)" ]] && DIRTY="*"
-        GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${BRANCH}${YLW}${DIRTY}${RST}"
+      CACHE_DIR="${TMPDIR:-/tmp}"
+      CACHE_DIR="${CACHE_DIR%/}/agy-hud-${UID}"
+    fi
+    CACHE_KEY="${CWD//[^a-zA-Z0-9_-]/_}_${AGY_HUD_ICONS}_${NO_COLOR:+nc}"
+    CACHE_FILE="${CACHE_DIR}/git_${CACHE_KEY}"
+    NOW="${EPOCHSECONDS:-$(date +%s)}"
+    CACHE_SAFE=0
+    if (( AGY_HUD_GIT_TTL > 0 )); then
+      if [[ ! -e "$CACHE_DIR" && ! -L "$CACHE_DIR" ]]; then
+        ( umask 077; mkdir -p "$CACHE_DIR" ) 2>/dev/null || true
       fi
-      printf '%s' "$GIT_INFO" > "$CACHE_FILE" 2>/dev/null || true
+      if [[ -d "$CACHE_DIR" && ! -L "$CACHE_DIR" && -O "$CACHE_DIR" ]]; then
+        chmod 700 "$CACHE_DIR" 2>/dev/null || true
+        CACHE_SAFE=1
+      fi
+    fi
+    CACHE_HIT=0
+    if (( CACHE_SAFE == 1 )) && [[ -f "$CACHE_FILE" && ! -L "$CACHE_FILE" && -O "$CACHE_FILE" ]]; then
+      CACHE_MTIME="$(file_mtime "$CACHE_FILE")"
+      if (( NOW - CACHE_MTIME < AGY_HUD_GIT_TTL )); then
+        GIT_INFO="$(< "$CACHE_FILE")"
+        CACHE_HIT=1
+      fi
+    fi
+    if (( CACHE_HIT == 0 )); then
+      if BRANCH="$(git --no-optional-locks -C "$CWD" symbolic-ref --short HEAD 2>/dev/null || git --no-optional-locks -C "$CWD" rev-parse --short HEAD 2>/dev/null)"; then
+        if [[ "$BRANCH" == *[[:cntrl:]]* ]]; then
+          BRANCH="$(printf '%s' "$BRANCH" | LC_ALL=C tr -d '\000-\037\177')"
+        fi
+        if [[ -n "$BRANCH" ]]; then
+          DIRTY=""
+          [[ -n "$(git --no-optional-locks -C "$CWD" status --porcelain -uno 2>/dev/null | head -n 1)" ]] && DIRTY="*"
+          GIT_INFO=" ${DIM}${SEP}${RST} ${MAG}${ICO_GIT} ${BRANCH}${YLW}${DIRTY}${RST}"
+        fi
+      fi
+      if (( CACHE_SAFE == 1 )); then
+        (
+          umask 077
+          _cache_tmp="$(mktemp "${CACHE_DIR}/.git.XXXXXX" 2>/dev/null)" || exit 0
+          printf '%s' "$GIT_INFO" > "$_cache_tmp" && mv -f "$_cache_tmp" "$CACHE_FILE"
+        ) 2>/dev/null || true
+      fi
     fi
   fi
 fi

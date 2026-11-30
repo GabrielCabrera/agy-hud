@@ -7,6 +7,10 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 ## Preview
 
+![agy-hud live status bar and dynamic terminal title demo](assets/demo.gif)
+
+**All states & telemetry indicators (static overview):**
+
 ![agy-hud status bar and dynamic terminal title preview](assets/preview.png)
 
 **Unicode preset (`AGY_HUD_ICONS=unicode`) — browser- & SSH-safe monochrome glyphs:**

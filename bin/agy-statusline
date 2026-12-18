@@ -40,9 +40,11 @@ reset_defaults() {
   TASKS=0
   ARTIFACTS=0
   Q1_PCT=-1
+  Q1_AMT=-1
   Q1_RST=0
   Q1_LBL="5h"
   Q2_PCT=-1
+  Q2_AMT=-1
   Q2_RST=0
   Q2_LBL="$AGY_HUD_WEEKLY_LABEL"
   VCS_TYPE=""
@@ -51,6 +53,7 @@ reset_defaults() {
   AGENT_NAME=""
   VIM_MODE=""
   QUEUED=0
+  COST_DSP=""
   CWD=""
   TERM_W=180
 }
@@ -67,7 +70,7 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
       | gsub("[\\x00-\\x1f\\x7f]"; "")
     elif type == "number" or type == "boolean" then tostring
     else "" end;
-  def num($d): if type == "number" then floor else $d end;
+  def num($d): if type == "number" and . >= -1000000000000 and . <= 1000000000000 then floor else $d end;
   def flag: if . == true then "true" else "false" end;
 
   (. | obj) as $r |
@@ -83,7 +86,7 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
   ($cu.cache_read_input_tokens | num(0)) as $cr |
   (($cu.input_tokens | num(0)) + ($cu.cache_creation_input_tokens | num(0)) + $cr) as $tot |
   (if $cr > 0 and $tot > 0 then ($cr * 100 / $tot | floor) else -1 end) as $cpct |
-  ($r.quota | obj) as $qo |
+  ($r.quota | obj | with_entries(select((.value | type) == "object" and (.value.disabled != true)))) as $qo |
   ($qo | keys_unsorted) as $keys |
   ([ $keys[] | select(test("^gemini-.+-weekly$"))
      | { key: ., tok: (split("-")[1] // "") }
@@ -93,15 +96,34 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
   (if $matched_spec != null then
      ($matched_spec.tok | if length <= 4 then . else .[0:3] end | clean)
    else $wk end) as $spec_lbl |
-  (if ($ml | test("claude|opus|sonnet|gpt")) and ($qo | has("3p-5h") or has("3p-weekly")) then
-     { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
-       k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
+  ([ $keys[]
+     | select((startswith("3p-") | not) and ((test("^gemini-.+-weekly$") | not) or ($matched_spec != null and . == $matched_spec.key)))
+     | select((($qo[.].remaining_fraction | type) == "number" and $qo[.].remaining_fraction >= 0 and $qo[.].remaining_fraction <= 10)
+              or (($qo[.].remaining_amount | type) == "number" and $qo[.].remaining_amount >= 0 and $qo[.].remaining_amount <= 1000000000000)) ]
+   | first // "") as $gem_fallback |
+  ([ $keys[]
+     | select((($qo[.].remaining_fraction | type) == "number" and $qo[.].remaining_fraction >= 0 and $qo[.].remaining_fraction <= 10)
+              or (($qo[.].remaining_amount | type) == "number" and $qo[.].remaining_amount >= 0 and $qo[.].remaining_amount <= 1000000000000)) ]
+   | first // "") as $any_fallback |
+  (if ($ml | test("claude|opus|sonnet|gpt")) then
+     if ($qo | has("3p-5h") or has("3p-weekly")) then
+       { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
+         k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
+     else
+       { k1: "", l1: "3p", k2: "", l2: $wk }
+     end
    elif ($ml | test("orchestrator|gemini")) then
-     { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
-       k2: (if $matched_spec != null then $matched_spec.key
-            elif ($qo | has("gemini-weekly")) then "gemini-weekly"
-            else "" end),
-       l2: (if $matched_spec != null then $spec_lbl else $wk end) }
+     if ($qo | has("gemini-5h") or has("gemini-weekly")) or ($matched_spec != null) then
+       { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
+         k2: (if $matched_spec != null then $matched_spec.key
+              elif ($qo | has("gemini-weekly")) then "gemini-weekly"
+              else "" end),
+         l2: (if $matched_spec != null then $spec_lbl else $wk end) }
+     elif $gem_fallback != "" then
+       { k1: $gem_fallback, l1: ($gem_fallback | clean | if length <= 6 then . else .[0:6] end), k2: "", l2: $wk }
+     else
+       { k1: "", l1: "5h", k2: "", l2: $wk }
+     end
    elif ($qo | has("3p-5h") or has("3p-weekly")) then
      { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
        k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
@@ -109,15 +131,35 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
      { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
        k2: (if ($qo | has("gemini-weekly")) then "gemini-weekly" else "" end), l2: $wk }
    else
-     { k1: ([ $keys[] | select(endswith("-5h")) ] | first // ""), l1: "5h",
-       k2: ([ $keys[] | select(endswith("-weekly")) ] | first // ""), l2: $wk }
+     ([ $keys[] | select(endswith("-5h")) ] | first // "") as $gk1 |
+     ([ $keys[] | select(endswith("-weekly")) ] | first // "") as $gk2 |
+     if $gk1 == "" and $gk2 == "" and $any_fallback != "" then
+       { k1: $any_fallback, l1: ($any_fallback | clean | if length <= 6 then . else .[0:6] end), k2: "", l2: $wk }
+     else
+       { k1: $gk1, l1: "5h", k2: $gk2, l2: $wk }
+     end
    end) as $qmap |
   (if $qmap.k1 != "" then ($qo[$qmap.k1] | obj) else {} end) as $q1o |
-  (if ($q1o.remaining_fraction | type) == "number" then ($q1o.remaining_fraction * 100 | floor) else -1 end) as $q1p |
+  (if ($q1o.remaining_fraction | type) == "number" and $q1o.remaining_fraction >= 0 and $q1o.remaining_fraction <= 10 then ($q1o.remaining_fraction * 100 | floor) else -1 end) as $q1p |
+  (if $q1p < 0 and ($q1o.remaining_amount | type) == "number" and $q1o.remaining_amount >= 0 and $q1o.remaining_amount <= 1000000000000 then ($q1o.remaining_amount | floor) else -1 end) as $q1a |
   ($q1o.reset_in_seconds | num(0)) as $q1r |
   (if $qmap.k2 != "" then ($qo[$qmap.k2] | obj) else {} end) as $q2o |
-  (if ($q2o.remaining_fraction | type) == "number" then ($q2o.remaining_fraction * 100 | floor) else -1 end) as $q2p |
+  (if ($q2o.remaining_fraction | type) == "number" and $q2o.remaining_fraction >= 0 and $q2o.remaining_fraction <= 10 then ($q2o.remaining_fraction * 100 | floor) else -1 end) as $q2p |
+  (if $q2p < 0 and ($q2o.remaining_amount | type) == "number" and $q2o.remaining_amount >= 0 and $q2o.remaining_amount <= 1000000000000 then ($q2o.remaining_amount | floor) else -1 end) as $q2a |
   ($q2o.reset_in_seconds | num(0)) as $q2r |
+  ($r.cost | obj) as $costo |
+  ($costo.total_usd) as $cusd |
+  (if ($cusd | type) == "number" and $cusd > 0 and $cusd < 1000000 then
+     (($cusd * 100 + 0.5) | floor) as $cents |
+     if $cents == 0 then "<$0.01"
+     else
+       (if $costo.estimated == true then "~" else "" end)
+       + "$"
+       + ($cents / 100 | floor | tostring)
+       + "."
+       + (($cents % 100) | tostring | if length == 1 then "0" + . else . end)
+     end
+   else "" end) as $cost_dsp |
   ($r.vcs | obj) as $vcso |
   ($r.workspace | obj) as $wso |
   ($wso.current_dir | clean) as $wdir |
@@ -136,7 +178,7 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
     ($ctxo.used_percentage | num(0) | tostring),
     ($r.exceeds_200k_tokens | flag),
     ($cpct | tostring),
-    ([ ($r.subagents | arr)[] | obj | select(.status == "running") ] | length | tostring),
+    ([ ($r.subagents | arr)[] | obj | select(.status == "running" or .status == "waiting") ] | length | tostring),
     ($r.subagents | arr | length | tostring),
     ($r.task_count | num(0) | tostring),
     ($r.artifact_count | num(0) | tostring),
@@ -151,6 +193,9 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
     ($vcso.dirty | flag),
     $cwdv,
     (($r.terminal_width | num(180)) | if . <= 0 then 180 else . end | tostring),
+    ($q1a | tostring),
+    ($q2a | tostring),
+    ($cost_dsp | clean),
     "END"
   ] | join("\n")
 ' 2>/dev/null)" && [[ -n "$_parsed" ]]; then
@@ -184,6 +229,9 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
     IFS= read -r VCS_DIRTY || true
     IFS= read -r CWD || true
     IFS= read -r TERM_W || true
+    IFS= read -r Q1_AMT || true
+    IFS= read -r Q2_AMT || true
+    IFS= read -r COST_DSP || true
     IFS= read -r _end || true
   } <<< "$_parsed"
   if [[ "$_end" != "END" ]]; then
@@ -528,6 +576,18 @@ if (( Q1_PCT >= 0 )); then
     CLR="$YLW"
   fi
   EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${BAT_ICON} ${Q1_PCT}% (${Q1_LBL})${TMR}${RST}"
+elif (( Q1_AMT >= 0 )); then
+  if (( Q1_AMT == 0 )); then
+    BAT_ICON="$ICO_BAT_0"
+    CLR="$RED"
+    format_timer "$Q1_RST"
+    TMR="$REPLY_TIMER"
+  else
+    BAT_ICON="$ICO_BAT_100"
+    CLR="$GRN"
+    TMR=""
+  fi
+  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${BAT_ICON} ${Q1_AMT} left (${Q1_LBL})${TMR}${RST}"
 fi
 
 # Secondary Quota Pool
@@ -544,6 +604,20 @@ if (( Q2_PCT >= 0 )) && { (( TERM_W >= 130 || Q2_PCT <= 15 )) || { (( TERM_W >= 
     CLR="$YLW"
   fi
   EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_PCT}% (${Q2_LBL})${TMR}${RST}"
+elif (( Q2_AMT >= 0 )) && { (( TERM_W >= 130 || Q2_AMT == 0 )) || { (( TERM_W >= 100 )) && [[ "$Q2_LBL" != "$AGY_HUD_WEEKLY_LABEL" ]]; }; }; then
+  CLR="$BLU"
+  TMR=""
+  if (( Q2_AMT == 0 )); then
+    CLR="$RED"
+    format_timer "$Q2_RST"
+    TMR="$REPLY_TIMER"
+  fi
+  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_AMT} left (${Q2_LBL})${TMR}${RST}"
+fi
+
+# Optional Session Cost Estimate (omitted when zero or absent; hidden on narrow terminals)
+if (( TERM_W >= 100 )) && [[ -n "$COST_DSP" ]]; then
+  EXTRAS+=" ${DIM}${SEP}${RST} ${GRN}${COST_DSP}${RST}"
 fi
 
 # Output final single-line status

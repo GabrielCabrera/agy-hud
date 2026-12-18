@@ -370,6 +370,129 @@ run_suite() {
     assert_not_contains "symlink cache ignored" "POISONED_BRANCH" "$out"
     assert_contains "symlink cache recovers real git branch" "git: main*" "$out"
   fi
+
+  # 19. Waiting subagents counted alongside running subagents
+  payload="$(jq -c '.subagents = [
+    {"id":"sub-1","status":"running"},
+    {"id":"sub-2","status":"waiting"},
+    {"id":"sub-3","status":"completed"}
+  ]' "${FIXTURES}/working_subagents.json")"
+  out="$("$STATUSLINE" <<< "$payload")"
+  assert_contains "mixed running+waiting statusline" "2/3" "$out"
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$TITLE_BIN" <<< "$payload")"
+  assert_contains "mixed running+waiting title" "sub:2" "$out"
+
+  payload="$(jq -c '.subagents = [{"id":"sub-1","status":"waiting"}]' "${FIXTURES}/working_subagents.json")"
+  out="$("$STATUSLINE" <<< "$payload")"
+  assert_contains "solo waiting statusline" "1/1" "$out"
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$TITLE_BIN" <<< "$payload")"
+  assert_contains "solo waiting title" "sub:1" "$out"
+
+  # 20. Quota disabled pools, remaining_amount, missing data, and generic counted bucket
+  payload="$(jq -c '.quota = {
+    "gemini-5h": {"remaining_fraction": 0.50, "reset_in_seconds": 3600, "disabled": true},
+    "gemini-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 432000},
+    "3p-5h": {"remaining_fraction": 0.99, "reset_in_seconds": 3600}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_not_contains "disabled gemini-5h omitted" "(5h)" "$out"
+  assert_not_contains "disabled gemini-5h does not leak 3p" "(3p)" "$out"
+  assert_contains "active gemini-weekly preserved" "90% (wk)" "$out"
+
+  payload="$(jq -c '.model = {"id": "claude-sonnet", "display_name": "Claude Sonnet"} | .quota = {
+    "3p-5h": {"remaining_fraction": 0.50, "reset_in_seconds": 3600, "disabled": true},
+    "gemini-5h": {"remaining_fraction": 0.99, "reset_in_seconds": 3600}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_not_contains "disabled 3p-5h omitted" "(3p)" "$out"
+  assert_not_contains "disabled 3p-5h does not leak gemini" "(5h)" "$out"
+
+  payload="$(jq -c '.quota = {
+    "gemini-5h": {"remaining_amount": 42, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 432000}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" <<< "$payload")"
+  assert_pure_ascii "counted quota pure ascii" "$out"
+  assert_contains "counted primary quota" "42 left (5h)" "$out"
+
+  payload="$(jq -c '.quota = {
+    "gemini-5h": {"remaining_amount": 0, "reset_in_seconds": 5400},
+    "gemini-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 432000}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "exhausted counted primary" "0 left (5h)" "$out"
+  assert_contains "exhausted counted primary timer" "1h30m" "$out"
+
+  payload="$(jq -c '.terminal_width = 100 | .quota = {
+    "gemini-weekly": {"remaining_amount": 0, "reset_in_seconds": 7200}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "exhausted counted weekly shown at 100 cols" "0 left (wk)" "$out"
+
+  payload="$(jq -c '.quota = {
+    "gemini-5h": {"reset_in_seconds": 3600}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_not_contains "missing quota omits 0%" "0% (5h)" "$out"
+  assert_not_contains "missing quota omits left" "left" "$out"
+
+  payload="$(jq -c '.quota = {
+    "daily": {"remaining_amount": 15, "reset_in_seconds": 3600}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "generic counted bucket" "15 left (daily)" "$out"
+
+  # 21. Optional USD session cost badge & hardening
+  payload="$(jq -c '.cost = {"total_usd": 0.4213, "subagent_usd": 0, "estimated": false}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" <<< "$payload")"
+  assert_pure_ascii "cost pure ascii" "$out"
+  assert_contains "exact usd cost" '$0.42' "$out"
+  assert_not_contains "exact usd cost omits tilde" '~$0.42' "$out"
+
+  payload="$(jq -c '.cost = {"total_usd": 1.5, "estimated": true}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "estimated usd cost" '~$1.50' "$out"
+
+  payload="$(jq -c '.cost = {"total_usd": 0.004, "estimated": false}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "sub-cent usd cost" '<$0.01' "$out"
+
+  payload="$(jq -c '.cost = {"total_usd": 0, "estimated": false}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_not_contains "zero cost hidden" '$' "$out"
+
+  payload="$(jq -c '.terminal_width = 85 | .cost = {"total_usd": 0.4213, "estimated": false}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_not_contains "narrow terminal hides cost" '$' "$out"
+
+  local bad_cost
+  for bad_cost in '{"total_usd":-5}' '{"total_usd":"0.5"}' '{"total_usd":1e30}' '"invalid"'; do
+    payload="$(jq -c --argjson c "$bad_cost" '.cost = $c' "${FIXTURES}/idle.json")"
+    out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+    assert_contains "malformed cost ${bad_cost} stays alive" "READY" "$out"
+    assert_not_contains "malformed cost ${bad_cost} omitted" '$' "$out"
+  done
+
+  # 22. Extreme/non-finite numeric payload resilience
+  local extreme_payload
+  extreme_payload='{"agent_state":"idle","model":{"display_name":"Gemini 4 Neon"},"context_window":{"used_percentage":1e30,"current_usage":{"input_tokens":1e400,"cache_read_input_tokens":1e400}},"quota":{"gemini-5h":{"remaining_amount":1e30},"gemini-weekly":{"remaining_fraction":1e30}},"workspace":{"project_dir":"/tmp/demo-project","current_dir":"/tmp/demo-project"},"terminal_width":160}'
+  if out="$(NO_COLOR=1 "$STATUSLINE" <<< "$extreme_payload" 2>&1)"; then
+    pass
+  else
+    fail "extreme numeric payload caused non-zero exit in statusline: '${out}'"
+  fi
+  assert_contains "extreme numeric statusline ready" "READY" "$out"
+  assert_contains "extreme numeric statusline clamps pct" "0%" "$out"
+  assert_not_contains "extreme numeric statusline omits 5h" "(5h)" "$out"
+  assert_not_contains "extreme numeric statusline omits wk" "(wk)" "$out"
+  assert_not_contains "extreme numeric statusline clean stderr" "unbound variable" "$out"
+
+  if out="$("$TITLE_BIN" <<< "$extreme_payload" 2>&1)"; then
+    pass
+  else
+    fail "extreme numeric payload caused non-zero exit in title: '${out}'"
+  fi
+  assert_contains "extreme numeric title safe output" "demo-project [STD]" "$out"
 }
 
 run_installer_tests() {

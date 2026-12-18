@@ -3,7 +3,7 @@
 [![CI](https://github.com/GabrielCabrera/agy-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/GabrielCabrera/agy-hud/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title** (`agy-title`) scripts for [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/features). Built around a single-pass `jq` parser, lock-free cached Git lookups, responsive terminal-width layouts, and pure Bash 3.2 compatibility for both macOS and Linux.
+Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title** (`agy-title`) scripts for [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/statusline). Built around a single-pass `jq` parser, lock-free cached Git lookups, responsive terminal-width layouts, and pure Bash 3.2 compatibility for both macOS and Linux.
 
 ## Preview
 
@@ -15,14 +15,14 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 **Unicode preset (`AGY_HUD_ICONS=unicode`) — browser- & SSH-safe monochrome glyphs:**
 ```text
-● READY ◆ STD │ Gemini 3.5 Pro (High) │ ━━━─────── 35% ⚡︎75% │ █ 85% (5h) │ ▦ 90% (wk)
-◉ THINKING ◆ AUTO │ Gemini 3.5 Flash (Medium) │ ━━━━━━──── 62% ⚡︎75% │ ◈ 2/3 │ ☰ 4 │ ▤ 2 │ ▆ 64% (5h) │ ▦ 72% (wk)
-⚠︎ CONFIRM TOOL ◇ PLAN │ Gemini 3.5 Pro (High) │ ━━━━────── 42% │ ☰ 1 │ ▤ 1 │ ▄ 50% (5h) │ ▦ 80% (wk)
+● READY ◆ STD │ Gemini 4 Neon (High) │ ━━━─────── 35% ⚡︎75% │ █ 85% (5h) │ ▦ 90% (wk)
+◉ THINKING ◆ AUTO │ Gemini 4 Hydrogen (Medium) │ ━━━━━━──── 62% ⚡︎75% │ ◈ 2/3 │ ☰ 4 │ ▤ 2 │ ▆ 64% (5h) │ ▦ 72% (wk)
+⚠︎ CONFIRM TOOL ◇ PLAN │ Gemini 4 Neon (High) │ ━━━━────── 42% │ ☰ 1 │ ▤ 1 │ ▄ 50% (5h) │ ▦ 80% (wk)
 ```
 
 **ASCII preset (`AGY_HUD_ICONS=ascii`) — strict 7-bit printable ASCII:**
 ```text
-* READY [S] STD | Gemini 3.5 Pro (High) | ###------- 35% c:75% | Q 85% (5h) | wk: 90% (wk)
+* READY [S] STD | Gemini 4 Neon (High) | ###------- 35% c:75% | Q 85% (5h) | wk: 90% (wk)
 ~ THINKING | demo-project [AUTO] | sub:2 -- Refactor telemetry parser
 ```
 
@@ -37,8 +37,8 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 - **Single-pass zero-`eval` `jq` parsing:** Extracts and type-checks all JSON telemetry in one invocation, stripping ANSI/control sequences with pure-Bash rendering and no `eval`.
 - **Native VCS fast path with hardened Git fallback:** Uses `.vcs.branch` and `.vcs.dirty` directly from the payload when provided (zero subprocesses; supports `git`, `jj`, and `hg`), falling back to `git --no-optional-locks` with a private `0700`/`0600` atomic TTL cache (`AGY_HUD_GIT_TTL`, default `5s`).
-- **Family-aware quota-pool routing:** Matches `*-5h`, `*-weekly`, specialized model pools (such as Argon), 3P (Claude/GPT), and `Orchestrator` planner pairings directly from `.quota`, showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%`).
-- **Conditional workflow telemetry (zero noise when inactive):** Automatically displays Vim editing mode (`[NOR]`/`[INS]`/`[VIS]`/`[V-L]`), custom `--agent` handle (`@name`, truncated cleanly on narrow terminals), queued prompt counter (`»N` / `q:N`), and `INIT`/`AUTH` lifecycle badges when present in the JSON payload.
+- **Family-aware quota-pool routing:** Matches `*-5h`, `*-weekly`, specialized model pools (such as Argon), 3P (Claude/GPT), and `Orchestrator` planner pairings directly from `.quota`, skipping `disabled` pools, rendering both percentage (`remaining_fraction`) and count-based (`remaining_amount`) balances, and showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%` or exhausted).
+- **Conditional workflow telemetry (zero noise when inactive):** Automatically displays Vim editing mode (`[NOR]`/`[INS]`/`[VIS]`/`[V-L]`), active `running` and `waiting` subagents, custom `--agent` handle (`@name`, truncated cleanly on narrow terminals), queued prompt counter (`»N` / `q:N`), optional USD session cost (`cost.total_usd`, prefixed with `~` when estimated), and `INIT`/`AUTH` lifecycle badges when present in the JSON payload.
 - **Prompt cache hit rate:** Displays cache-read percentage (`⚡︎XX%`) when prompt caching metadata is present.
 - **Responsive 3-tier layout:** Adapts progress bars, model labels, Git info, subagent/task/artifact counters, and weekly quota badges at `>= 130`, `100–129`, and `< 100` columns.
 - **Icon presets & `NO_COLOR`:** Supports `nerd` (default for status bar), `unicode` (default for macOS-safe window titles), and strict 7-bit `ascii`, plus [`NO_COLOR`](https://no-color.org/).

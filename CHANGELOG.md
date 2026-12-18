@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-18
+
+### Added
+- Support for count-based quota pools (`quota.<bucket>.remaining_amount`) rendered as `<N> left (<pool>)`, with countdown timers and critical highlighting when exhausted (`0 left`), plus generic active-bucket fallback when standard `-5h`/`-weekly` buckets are absent.
+- Conditional USD session cost badge (`$0.42`, `~$1.50` when `cost.estimated` is `true`, `<$0.01` for sub-cent non-zero spend) in `bin/agy-statusline` when `cost.total_usd > 0` on terminals `>= 100` columns wide.
+- Regression tests in `tests/run_tests.sh` covering `waiting` subagents, symmetric `quota.<bucket>.disabled` isolation, `remaining_amount`, missing quota values, generic counted buckets, `cost` formatting/hardening, and extreme/non-finite numeric payload resilience.
+
+### Fixed
+- Included `"waiting"` subagents alongside `"running"` in `bin/agy-statusline` and `bin/agy-title` active subagent counters (`agy` `v1.5.28+`), so subagents paused on tool approval remain visible.
+- Ignored quota buckets marked `"disabled": true` symmetrically across both Gemini/`Orchestrator` and 3P (`Claude`/`GPT`) model families in `bin/agy-statusline` so disabled pools never leak across quota families.
+- Bounded numeric extraction in `bin/agy-statusline` and `bin/agy-title` (`jq` `num($d)`, `remaining_fraction`, `remaining_amount`, and `cost.total_usd`) against scientific-notation and non-finite (`Infinity`/`NaN`) payloads that could break Bash arithmetic.
+
+### Changed
+- Updated `README.md` Antigravity CLI status line documentation link (`docs/cli/statusline`), example model labels (`Gemini 4 Neon` / `Gemini 4 Hydrogen`), and feature descriptions.
+
 ## [1.1.1] - 2026-11-22
 
 ### Security & Hardening

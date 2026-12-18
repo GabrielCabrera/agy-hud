@@ -46,7 +46,7 @@ if _parsed="$(jq -r '
       | gsub("[\\x00-\\x1f\\x7f]"; "")
     elif type == "number" or type == "boolean" then tostring
     else "" end;
-  def num($d): if type == "number" then floor else $d end;
+  def num($d): if type == "number" and . >= -1000000000000 and . <= 1000000000000 then floor else $d end;
   def flag: if . == true then "true" else "false" end;
 
   (. | obj) as $r |
@@ -61,7 +61,7 @@ if _parsed="$(jq -r '
     ($st | ascii_upcase),
     ($r.tool_confirmation_pending | flag),
     (($r.cycle_mode | clean) | if . == "" then "normal" else . end),
-    ([ ($r.subagents | arr)[] | obj | select(.status == "running") ] | length | tostring),
+    ([ ($r.subagents | arr)[] | obj | select(.status == "running" or .status == "waiting") ] | length | tostring),
     (($r.context_window | obj | .used_percentage) | num(0) | tostring),
     ($r.exceeds_200k_tokens | flag),
     ($r.conversation_title | clean),

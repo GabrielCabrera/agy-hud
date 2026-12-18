@@ -446,16 +446,16 @@ run_suite() {
   payload="$(jq -c '.cost = {"total_usd": 0.4213, "subagent_usd": 0, "estimated": false}' "${FIXTURES}/idle.json")"
   out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" <<< "$payload")"
   assert_pure_ascii "cost pure ascii" "$out"
-  assert_contains "exact usd cost" '$0.42' "$out"
-  assert_not_contains "exact usd cost omits tilde" '~$0.42' "$out"
+  assert_contains "exact usd cost" "\$0.42" "$out"
+  assert_not_contains "exact usd cost omits tilde" "~\$0.42" "$out"
 
   payload="$(jq -c '.cost = {"total_usd": 1.5, "estimated": true}' "${FIXTURES}/idle.json")"
   out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
-  assert_contains "estimated usd cost" '~$1.50' "$out"
+  assert_contains "estimated usd cost" "~\$1.50" "$out"
 
   payload="$(jq -c '.cost = {"total_usd": 0.004, "estimated": false}' "${FIXTURES}/idle.json")"
   out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
-  assert_contains "sub-cent usd cost" '<$0.01' "$out"
+  assert_contains "sub-cent usd cost" "<\$0.01" "$out"
 
   payload="$(jq -c '.cost = {"total_usd": 0, "estimated": false}' "${FIXTURES}/idle.json")"
   out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"

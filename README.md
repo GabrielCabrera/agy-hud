@@ -15,14 +15,14 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 **Unicode preset (`AGY_HUD_ICONS=unicode`) — browser- & SSH-safe monochrome glyphs:**
 ```text
-● READY ◆ STD │ Gemini 4 Neon (High) │ ━━━─────── 35% ⚡︎75% │ █ 85% (5h) │ ▦ 90% (wk)
-◉ THINKING ◆ AUTO │ Gemini 4 Hydrogen (Medium) │ ━━━━━━──── 62% ⚡︎75% │ ◈ 2/3 │ ☰ 4 │ ▤ 2 │ ▆ 64% (5h) │ ▦ 72% (wk)
-⚠︎ CONFIRM TOOL ◇ PLAN │ Gemini 4 Neon (High) │ ━━━━────── 42% │ ☰ 1 │ ▤ 1 │ ▄ 50% (5h) │ ▦ 80% (wk)
+● READY ◆ STD │ Gemini 4 Neon (High) │ ━━━─────── 35% ⚡︎75% │ █ 85% (5h) │ ▦ 90% (5d)
+◉ THINKING ◆ AUTO │ Gemini 4 Hydrogen (Medium) │ ━━━━━━──── 62% ⚡︎75% │ ◈ 2/3 │ ☰ 4 │ ▤ 2 │ ▆ 64% (5h) │ ▦ 72% (3d11h)
+⚠︎ CONFIRM TOOL ◇ PLAN │ Gemini 4 Neon (High) │ ━━━━────── 42% │ ☰ 1 │ ▤ 1 │ ▄ 50% (5h) │ ▦ 80% (4d)
 ```
 
 **ASCII preset (`AGY_HUD_ICONS=ascii`) — strict 7-bit printable ASCII:**
 ```text
-* READY [S] STD | Gemini 4 Neon (High) | ###------- 35% c:75% | Q 85% (5h) | wk: 90% (wk)
+* READY [S] STD | Gemini 4 Neon (High) | ###------- 35% c:75% | Q 85% (5h) | wk: 90% (5d)
 ~ THINKING | demo-project [AUTO] | sub:2 -- Refactor telemetry parser
 ```
 
@@ -37,7 +37,7 @@ Fast, zero-bloat **status bar** (`agy-statusline`) and **dynamic terminal title*
 
 - **Single-pass zero-`eval` `jq` parsing:** Extracts and type-checks all JSON telemetry in one invocation, stripping ANSI/control sequences with pure-Bash rendering and no `eval`.
 - **Native VCS fast path with hardened Git fallback:** Uses `.vcs.branch` and `.vcs.dirty` directly from the payload when provided (zero subprocesses; supports `git`, `jj`, and `hg`), falling back to `git --no-optional-locks` with a private `0700`/`0600` atomic TTL cache (`AGY_HUD_GIT_TTL`, default `5s`).
-- **Family-aware quota-pool routing:** Matches `*-5h`, `*-weekly`, specialized model pools (such as Argon), 3P (Claude/GPT), and `Orchestrator` planner pairings directly from `.quota`, skipping `disabled` pools, rendering both percentage (`remaining_fraction`) and count-based (`remaining_amount`) balances, and showing battery icons and countdown timers (`1h30m`) when thresholds drop (`<= 25%` or exhausted).
+- **Family-aware quota-pool routing:** Matches `*-5h`, `*-weekly`, specialized model pools (such as Argon), 3P (Claude/GPT), and `Orchestrator` planner pairings directly from `.quota`, skipping `disabled` pools, rendering both percentage (`remaining_fraction`) and count-based (`remaining_amount`) balances, always displaying compact weekly reset countdowns inside the weekly badge (`(2d6h)`, `(18h)`, `(45m)`, `(arg 1d)`, falling back to `(wk)` when no timer is active), and showing threshold-triggered 5h countdowns (`<= 25%` or exhausted).
 - **Conditional workflow telemetry (zero noise when inactive):** Automatically displays Vim editing mode (`[NOR]`/`[INS]`/`[VIS]`/`[V-L]`), active `running` and `waiting` subagents, custom `--agent` handle (`@name`, truncated cleanly on narrow terminals), queued prompt counter (`»N` / `q:N`), optional USD session cost (`cost.total_usd`, prefixed with `~` when estimated), and `INIT`/`AUTH` lifecycle badges when present in the JSON payload.
 - **Prompt cache hit rate:** Displays cache-read percentage (`⚡︎XX%`) when prompt caching metadata is present.
 - **Responsive 3-tier layout:** Adapts progress bars, model labels, Git info, subagent/task/artifact counters, and weekly quota badges at `>= 130`, `100–129`, and `< 100` columns.
@@ -90,7 +90,7 @@ Configure behavior via standard environment variables in your shell profile (`~/
 | :--- | :--- | :--- |
 | `AGY_HUD_ICONS` | `nerd` | Icon preset for `agy-statusline` (`nerd`, `unicode`, or `ascii`). |
 | `AGY_HUD_TITLE_ICONS` | `unicode` (unless `AGY_HUD_ICONS=ascii`) | Icon preset override for `agy-title` (`unicode`, `ascii`, or `nerd`). Defaults to standard monochrome Unicode because macOS window title bars (`.SFNS-Regular`) lack Nerd Font PUA glyphs. |
-| `AGY_HUD_WEEKLY_LABEL` | `wk` | Label suffix used for standard weekly quota pools. |
+| `AGY_HUD_WEEKLY_LABEL` | `wk` | Fallback label used for standard weekly quota pools when no reset countdown is active. |
 | `AGY_HUD_GIT_TTL` | `5` | Git branch/dirty cache lifetime in seconds (`0` disables caching). |
 | `NO_COLOR` | unset | Set to any non-empty value to disable ANSI colors. |
 

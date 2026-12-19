@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-18
+
+### Changed
+- Always render compact weekly quota reset countdowns inside the weekly badge (`(2d6h)`, `(18h)`, `(45m)`, `(arg 1d)`) whenever `reset_in_seconds > 0` in `bin/agy-statusline`, falling back to `AGY_HUD_WEEKLY_LABEL` (`(wk)`) only when no timer is active while keeping 5-hour countdowns threshold-triggered (`<= 25%`).
+- Added a trailing space pad on `ICO_BAT_*` glyphs exclusively in the `nerd` icon preset in `bin/agy-statusline` for balanced spacing with wide Nerd Font battery icons.
+- Updated `README.md` examples/descriptions and expanded `tests/run_tests.sh` for weekly countdown ranges and Nerd Font battery glyph padding.
+
 ## [1.2.0] - 2026-12-18
 
 ### Added

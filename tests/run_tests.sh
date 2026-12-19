@@ -93,7 +93,7 @@ run_suite() {
   assert_contains "idle ctx" "35%" "$out"
   assert_contains "idle cache" "75%" "$out"
   assert_contains "idle q1" "85% (5h)" "$out"
-  assert_contains "idle q2" "90% (wk)" "$out"
+  assert_contains "idle q2" "90% (5d)" "$out"
 
   out="$("$TITLE_BIN" < "${FIXTURES}/idle.json")"
   assert_contains "idle title proj" "demo-project [STD]" "$out"
@@ -145,15 +145,15 @@ run_suite() {
   out="$("$STATUSLINE" < "${FIXTURES}/quota_low_3p.json")"
   assert_contains "3p primary" "15% (3p)" "$out"
   assert_contains "3p primary timer" "1h30m" "$out"
-  assert_contains "3p weekly" "12% (wk)" "$out"
-  assert_contains "3p weekly timer" "2d0h" "$out"
+  assert_contains "3p weekly" "12% (2d)" "$out"
+  assert_not_contains "3p weekly drops zero hours" "2d0h" "$out"
+  assert_not_contains "3p weekly replaces wk label" "12% (wk)" "$out"
 
   # 7. Dynamic orchestrator specialized quota pool discovery
   out="$("$STATUSLINE" < "${FIXTURES}/orchestrator_specialized_quota.json")"
   assert_contains "orch primary" "65% (5h)" "$out"
-  assert_contains "orch dynamic alt pool" "20% (arg)" "$out"
+  assert_contains "orch dynamic alt pool" "20% (arg 1d)" "$out"
   assert_not_contains "orch strips internal wtu token" "wtu" "$out"
-  assert_contains "orch arg timer" "1d0h" "$out"
 
   # 8. Malformed JSON and empty stdin fallback
   out="$("$STATUSLINE" < "${FIXTURES}/malformed.json")"
@@ -184,8 +184,10 @@ run_suite() {
   assert_pure_ascii "ascii pure bytes title" "$out"
   assert_contains "ascii title sub" "sub:2" "$out"
 
-  out="$(AGY_HUD_WEEKLY_LABEL=sem "$STATUSLINE" < "${FIXTURES}/idle.json")"
-  assert_contains "custom weekly label" "90% (sem)" "$out"
+  local sem_payload
+  sem_payload="$(jq -c '.quota["gemini-weekly"].reset_in_seconds = 0' "${FIXTURES}/idle.json")"
+  out="$(AGY_HUD_WEEKLY_LABEL=sem "$STATUSLINE" <<< "$sem_payload")"
+  assert_contains "custom weekly label fallback" "90% (sem)" "$out"
 
   # 10. Real temporary git repo (branch + dirty star + cache isolation)
   if command -v git >/dev/null 2>&1; then
@@ -212,14 +214,14 @@ run_suite() {
   # 11. Orchestrator (Neon) ignores unmatching Argon pool and uses gemini-weekly
   out="$("$STATUSLINE" < "${FIXTURES}/orchestrator_neon_quota.json")"
   assert_contains "orch neon primary" "97% (5h)" "$out"
-  assert_contains "orch neon weekly" "82% (wk)" "$out"
+  assert_contains "orch neon weekly" "82% (6d14h)" "$out"
   assert_not_contains "orch neon ignores wtu" "wtu" "$out"
   assert_not_contains "orch neon ignores arg" "arg" "$out"
 
   # 12. Orchestrator with 3P (Claude) planner routes to 3p-5h and 3p-weekly
   out="$("$STATUSLINE" < "${FIXTURES}/orchestrator_3p_quota.json")"
   assert_contains "orch 3p primary" "45% (3p)" "$out"
-  assert_contains "orch 3p weekly" "60% (wk)" "$out"
+  assert_contains "orch 3p weekly" "60% (2d7h)" "$out"
   assert_not_contains "orch 3p avoids gemini 5h" "(5h)" "$out"
   assert_not_contains "orch 3p avoids arg" "(arg)" "$out"
 
@@ -227,7 +229,7 @@ run_suite() {
   payload="$(jq -c '.model = { "id": "gemini-4-argon-high", "display_name": "Gemini 4 Argon (High)" }' "${FIXTURES}/orchestrator_neon_quota.json")"
   out="$("$STATUSLINE" <<< "$payload")"
   assert_contains "argon standalone primary" "97% (5h)" "$out"
-  assert_contains "argon standalone weekly" "100% (arg)" "$out"
+  assert_contains "argon standalone weekly" "100% (arg 7d)" "$out"
 
   # 14. Conditional Vim mode, custom agent, queued prompts, and native VCS fast path
   out="$("$STATUSLINE" < "${FIXTURES}/vim_agent_queue_vcs.json")"
@@ -397,7 +399,7 @@ run_suite() {
   out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
   assert_not_contains "disabled gemini-5h omitted" "(5h)" "$out"
   assert_not_contains "disabled gemini-5h does not leak 3p" "(3p)" "$out"
-  assert_contains "active gemini-weekly preserved" "90% (wk)" "$out"
+  assert_contains "active gemini-weekly preserved" "90% (5d)" "$out"
 
   payload="$(jq -c '.model = {"id": "claude-sonnet", "display_name": "Claude Sonnet"} | .quota = {
     "3p-5h": {"remaining_fraction": 0.50, "reset_in_seconds": 3600, "disabled": true},
@@ -427,7 +429,7 @@ run_suite() {
     "gemini-weekly": {"remaining_amount": 0, "reset_in_seconds": 7200}
   }' "${FIXTURES}/idle.json")"
   out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
-  assert_contains "exhausted counted weekly shown at 100 cols" "0 left (wk)" "$out"
+  assert_contains "exhausted counted weekly shown at 100 cols" "0 left (2h)" "$out"
 
   payload="$(jq -c '.quota = {
     "gemini-5h": {"reset_in_seconds": 3600}
@@ -493,6 +495,40 @@ run_suite() {
     fail "extreme numeric payload caused non-zero exit in title: '${out}'"
   fi
   assert_contains "extreme numeric title safe output" "demo-project [STD]" "$out"
+
+  # 23. Always-visible weekly reset countdown & Nerd Font wide battery icon pad
+  payload="$(jq -c '.quota["gemini-weekly"] = {"remaining_fraction": 0.48, "reset_in_seconds": 194400}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "weekly 2d6h countdown" "48% (2d6h)" "$out"
+  assert_not_contains "weekly countdown omits hourglass icon" $'\xef\x89\x92' "$out"
+
+  payload="$(jq -c '.quota["gemini-weekly"] = {"remaining_fraction": 0.48, "reset_in_seconds": 64800}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "weekly hours countdown" "48% (18h)" "$out"
+
+  payload="$(jq -c '.quota["gemini-weekly"] = {"remaining_fraction": 0.48, "reset_in_seconds": 5400}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "weekly omits minutes >= 1h" "48% (1h)" "$out"
+  assert_not_contains "weekly omits 1h30m minutes" "1h30m" "$out"
+
+  payload="$(jq -c '.quota["gemini-weekly"] = {"remaining_fraction": 0.48, "reset_in_seconds": 2700}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "weekly sub-hour shows minutes" "48% (45m)" "$out"
+
+  payload="$(jq -c '.quota["gemini-weekly"] = {"remaining_fraction": 1.0, "reset_in_seconds": 0}' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "weekly without timer falls back to wk" "100% (wk)" "$out"
+
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=nerd "$STATUSLINE" < "${FIXTURES}/idle.json")"
+  assert_contains "nerd preset pads wide battery icon" $'\xef\x89\x80  85% (5h)' "$out"
+
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=unicode "$STATUSLINE" < "${FIXTURES}/idle.json")"
+  assert_contains "unicode preset keeps single space after battery" $'\xe2\x96\x88 85% (5h)' "$out"
+  assert_not_contains "unicode preset avoids double space" $'\xe2\x96\x88  85% (5h)' "$out"
+
+  out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" < "${FIXTURES}/idle.json")"
+  assert_contains "ascii preset keeps single space after battery" "Q 85% (5h)" "$out"
+  assert_not_contains "ascii preset avoids double space" "Q  85% (5h)" "$out"
 }
 
 run_installer_tests() {

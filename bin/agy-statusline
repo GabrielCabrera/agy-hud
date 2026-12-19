@@ -339,11 +339,11 @@ case "$AGY_HUD_ICONS" in
     ICO_AGENT="@"
     ICO_TIMER=$'\xef\x89\x92'             # U+F252
     ICO_CAL=$'\xef\x81\xb3'               # U+F073
-    ICO_BAT_100=$'\xef\x89\x80'           # U+F240
-    ICO_BAT_75=$'\xef\x89\x81'            # U+F241
-    ICO_BAT_50=$'\xef\x89\x82'            # U+F242
-    ICO_BAT_25=$'\xef\x89\x83'            # U+F243
-    ICO_BAT_0=$'\xef\x89\x84'             # U+F244
+    ICO_BAT_100=$'\xef\x89\x80 '          # U+F240 (trailing space for wide Nerd Font glyph)
+    ICO_BAT_75=$'\xef\x89\x81 '           # U+F241
+    ICO_BAT_50=$'\xef\x89\x82 '           # U+F242
+    ICO_BAT_25=$'\xef\x89\x83 '           # U+F243
+    ICO_BAT_0=$'\xef\x89\x84 '            # U+F244
     SEP=$'\xe2\x94\x82'                   # U+2502
     BAR_FULL_CH=$'\xe2\x94\x81'           # U+2501
     BAR_EMPTY_CH=$'\xe2\x94\x80'          # U+2500
@@ -362,6 +362,44 @@ format_timer() {
     REPLY_TIMER=" ${ICO_TIMER}$(( sec / 3600 ))h$(( (sec % 3600) / 60 ))m"
   else
     REPLY_TIMER=" ${ICO_TIMER}$(( (sec + 59) / 60 ))m"
+  fi
+}
+
+# Helper: format reset_in_seconds into compact weekly countdown in REPLY_WEEKLY_TIMER (days/hours, <1h in minutes, 0 subshells)
+format_weekly_timer() {
+  local sec days hrs
+  sec=$1
+  REPLY_WEEKLY_TIMER=""
+  (( sec <= 0 )) && return 0
+  if (( sec >= 86400 )); then
+    days=$(( sec / 86400 ))
+    hrs=$(( (sec % 86400) / 3600 ))
+    if (( hrs > 0 )); then
+      REPLY_WEEKLY_TIMER="${days}d${hrs}h"
+    else
+      REPLY_WEEKLY_TIMER="${days}d"
+    fi
+  elif (( sec >= 3600 )); then
+    REPLY_WEEKLY_TIMER="$(( sec / 3600 ))h"
+  else
+    REPLY_WEEKLY_TIMER="$(( (sec + 59) / 60 ))m"
+  fi
+}
+
+# Helper: build weekly quota tag in REPLY_WEEKLY_TAG using countdown when active, falling back to pool label
+format_weekly_tag() {
+  local sec lbl
+  sec=$1
+  lbl=$2
+  format_weekly_timer "$sec"
+  if [[ -n "$REPLY_WEEKLY_TIMER" ]]; then
+    if [[ "$lbl" == "$AGY_HUD_WEEKLY_LABEL" ]]; then
+      REPLY_WEEKLY_TAG="$REPLY_WEEKLY_TIMER"
+    else
+      REPLY_WEEKLY_TAG="${lbl} ${REPLY_WEEKLY_TIMER}"
+    fi
+  else
+    REPLY_WEEKLY_TAG="$lbl"
   fi
 }
 
@@ -593,26 +631,20 @@ fi
 # Secondary Quota Pool
 if (( Q2_PCT >= 0 )) && { (( TERM_W >= 130 || Q2_PCT <= 15 )) || { (( TERM_W >= 100 )) && { [[ "$Q2_LBL" != "$AGY_HUD_WEEKLY_LABEL" ]] || (( Q2_PCT <= 25 )); }; }; }; then
   CLR="$BLU"
-  TMR=""
-  if (( Q2_PCT <= 25 )); then
-    format_timer "$Q2_RST"
-    TMR="$REPLY_TIMER"
-  fi
   if (( Q2_PCT <= 15 )); then
     CLR="$RED"
   elif (( Q2_PCT <= 30 )); then
     CLR="$YLW"
   fi
-  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_PCT}% (${Q2_LBL})${TMR}${RST}"
+  format_weekly_tag "$Q2_RST" "$Q2_LBL"
+  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_PCT}% (${REPLY_WEEKLY_TAG})${RST}"
 elif (( Q2_AMT >= 0 )) && { (( TERM_W >= 130 || Q2_AMT == 0 )) || { (( TERM_W >= 100 )) && [[ "$Q2_LBL" != "$AGY_HUD_WEEKLY_LABEL" ]]; }; }; then
   CLR="$BLU"
-  TMR=""
   if (( Q2_AMT == 0 )); then
     CLR="$RED"
-    format_timer "$Q2_RST"
-    TMR="$REPLY_TIMER"
   fi
-  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_AMT} left (${Q2_LBL})${TMR}${RST}"
+  format_weekly_tag "$Q2_RST" "$Q2_LBL"
+  EXTRAS+=" ${DIM}${SEP}${RST} ${CLR}${ICO_CAL} ${Q2_AMT} left (${REPLY_WEEKLY_TAG})${RST}"
 fi
 
 # Optional Session Cost Estimate (omitted when zero or absent; hidden on narrow terminals)

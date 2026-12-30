@@ -529,6 +529,90 @@ run_suite() {
   out="$(NO_COLOR=1 AGY_HUD_ICONS=ascii "$STATUSLINE" < "${FIXTURES}/idle.json")"
   assert_contains "ascii preset keeps single space after battery" "Q 85% (5h)" "$out"
   assert_not_contains "ascii preset avoids double space" "Q  85% (5h)" "$out"
+
+  # 24. Authoritative model.quota_bucket routing (agy v1.6.5+)
+  payload="$(jq -c '.model = {"id": "partner-new-1", "display_name": "New Partner Model", "quota_bucket": "3p-5h"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.99, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.95, "reset_in_seconds": 432000},
+    "3p-5h": {"remaining_fraction": 0.35, "reset_in_seconds": 3600},
+    "3p-weekly": {"remaining_fraction": 0.55, "reset_in_seconds": 172800}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "quota_bucket 3p primary" "35% (3p)" "$out"
+  assert_contains "quota_bucket 3p weekly" "55% (2d)" "$out"
+  assert_not_contains "quota_bucket 3p omits gemini 5h" "(5h)" "$out"
+
+  payload="$(jq -c '.model = {"id": "orch-ent", "display_name": "Orchestrator (Enterprise)", "quota_bucket": "gemini-argon-weekly"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.80, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 432000},
+    "gemini-argon-weekly": {"remaining_fraction": 0.25, "reset_in_seconds": 86400}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "quota_bucket spec primary" "80% (5h)" "$out"
+  assert_contains "quota_bucket spec weekly" "25% (arg 1d)" "$out"
+
+  payload="$(jq -c '.model = {"id": "gemini-4-argon-high", "display_name": "Gemini 4 Argon (High)", "quota_bucket": "gemini-5h"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.40, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 432000},
+    "gemini-argon-weekly": {"remaining_fraction": 0.70, "reset_in_seconds": 259200}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "quota_bucket gemini-5h keeps spec primary" "40% (5h)" "$out"
+  assert_contains "quota_bucket gemini-5h preserves spec weekly" "70% (arg 3d)" "$out"
+
+  payload="$(jq -c '.model = {"id": "orchestrator-neon", "display_name": "Orchestrator (Neon)", "quota_bucket": "gemini-weekly"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.90, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.60, "reset_in_seconds": 259200},
+    "gemini-argon-weekly": {"remaining_fraction": 1.00, "reset_in_seconds": 604800}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "quota_bucket gemini-weekly primary" "90% (5h)" "$out"
+  assert_contains "quota_bucket gemini-weekly avoids argon" "60% (3d)" "$out"
+  assert_not_contains "quota_bucket gemini-weekly omits arg" "arg" "$out"
+
+  payload="$(jq -c '.model = {"id": "custom-model", "display_name": "Custom Model", "quota_bucket": "partner-weekly"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.99, "reset_in_seconds": 3600},
+    "partner-5h": {"remaining_fraction": 0.50, "reset_in_seconds": 3600},
+    "partner-weekly": {"remaining_fraction": 0.30, "reset_in_seconds": 172800}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "quota_bucket generic prefix 5h" "50% (5h)" "$out"
+  assert_contains "quota_bucket generic prefix weekly" "30% (2d)" "$out"
+  assert_not_contains "quota_bucket generic prefix ignores gemini" "99% (5h)" "$out"
+
+  payload="$(jq -c '.model = {"id": "ent-model", "display_name": "Enterprise Model", "quota_bucket": "daily"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.99, "reset_in_seconds": 3600},
+    "daily": {"remaining_amount": 12, "reset_in_seconds": 3600}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "quota_bucket single non-window bucket" "12 left (daily)" "$out"
+  assert_not_contains "quota_bucket single omits 5h" "(5h)" "$out"
+
+  payload="$(jq -c '.model = {"id": "gemini-4-neon", "display_name": "Gemini 4 Neon", "quota_bucket": "3p-5h"} | .quota = {
+    "3p-5h": {"remaining_fraction": 0.10, "reset_in_seconds": 3600, "disabled": true},
+    "gemini-5h": {"remaining_fraction": 0.88, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.77, "reset_in_seconds": 345600}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "disabled quota_bucket falls back to gemini 5h" "88% (5h)" "$out"
+  assert_contains "disabled quota_bucket falls back to gemini weekly" "77% (4d)" "$out"
+  assert_not_contains "disabled quota_bucket does not leak 3p" "(3p)" "$out"
+
+  payload="$(jq -c '.model = {"id": "gemini-4-neon", "display_name": "Gemini 4 Neon", "quota_bucket": "missing-pool"} | .quota = {
+    "gemini-5h": {"remaining_fraction": 0.85, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.90, "reset_in_seconds": 432000}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "missing quota_bucket falls back cleanly" "85% (5h)" "$out"
+
+  payload="$(jq -c '.model = {"id": "gemini-4-neon", "display_name": "Gemini 4 Neon", "quota_bucket": ["3p-5h", "bad"]} | .quota = {
+    "3p-5h": {"remaining_fraction": 0.10, "reset_in_seconds": 3600},
+    "gemini-5h": {"remaining_fraction": 0.82, "reset_in_seconds": 3600},
+    "gemini-weekly": {"remaining_fraction": 0.91, "reset_in_seconds": 432000}
+  }' "${FIXTURES}/idle.json")"
+  out="$(NO_COLOR=1 "$STATUSLINE" <<< "$payload")"
+  assert_contains "malformed quota_bucket falls back cleanly" "82% (5h)" "$out"
+  assert_not_contains "malformed quota_bucket ignores array entry" "(3p)" "$out"
 }
 
 run_installer_tests() {

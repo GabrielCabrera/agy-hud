@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-30
+
+### Added
+- Authoritative `model.quota_bucket` quota-pool routing (`agy` `v1.6.5+`) in `bin/agy-statusline`, pairing `3p-*`, specialized `gemini-*-weekly`, `gemini-5h`/`gemini-weekly`, generic `<prefix>-5h`/`<prefix>-weekly`, and single non-window buckets before falling back to model-name heuristics when omitted, disabled, missing, or malformed.
+- Regression tests in `tests/run_tests.sh` covering authoritative `model.quota_bucket` routing, specialized pools, generic prefix pairs, single non-window buckets, and disabled/missing/malformed fallbacks.
+
 ## [1.2.1] - 2026-12-18
 
 ### Changed

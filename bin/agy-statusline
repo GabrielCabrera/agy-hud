@@ -88,6 +88,8 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
   (if $cr > 0 and $tot > 0 then ($cr * 100 / $tot | floor) else -1 end) as $cpct |
   ($r.quota | obj | with_entries(select((.value | type) == "object" and (.value.disabled != true)))) as $qo |
   ($qo | keys_unsorted) as $keys |
+  ($mo.quota_bucket | clean) as $qb_raw |
+  (if $qb_raw != "" and ($qo | has($qb_raw)) then $qb_raw else "" end) as $qb |
   ([ $keys[] | select(test("^gemini-.+-weekly$"))
      | { key: ., tok: (split("-")[1] // "") }
      | .tok as $t
@@ -105,7 +107,35 @@ if _parsed="$(jq -r --arg wk_lbl "$AGY_HUD_WEEKLY_LABEL" '
      | select((($qo[.].remaining_fraction | type) == "number" and $qo[.].remaining_fraction >= 0 and $qo[.].remaining_fraction <= 10)
               or (($qo[.].remaining_amount | type) == "number" and $qo[.].remaining_amount >= 0 and $qo[.].remaining_amount <= 1000000000000)) ]
    | first // "") as $any_fallback |
-  (if ($ml | test("claude|opus|sonnet|gpt")) then
+  (if $qb != "" then
+     if ($qb | startswith("3p-")) then
+       if ($qb | test("^3p-.+-weekly$")) then
+         ($qb | split("-")[1] // "") as $t |
+         { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
+           k2: $qb, l2: (if $t != "" then ($t | if length <= 4 then . else .[0:3] end | clean) else $wk end) }
+       else
+         { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
+           k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
+       end
+     elif ($qb | test("^gemini-.+-weekly$")) then
+       ($qb | split("-")[1] // "") as $t |
+       { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
+         k2: $qb, l2: (if $t != "" then ($t | if length <= 4 then . else .[0:3] end | clean) else $wk end) }
+     elif $qb == "gemini-5h" or $qb == "gemini-weekly" then
+       { k1: (if ($qo | has("gemini-5h")) then "gemini-5h" else "" end), l1: "5h",
+         k2: (if $qb == "gemini-weekly" then "gemini-weekly"
+              elif $matched_spec != null then $matched_spec.key
+              elif ($qo | has("gemini-weekly")) then "gemini-weekly"
+              else "" end),
+         l2: (if $qb != "gemini-weekly" and $matched_spec != null then $spec_lbl else $wk end) }
+     elif ($qb | test("-(5h|weekly)$")) then
+       ($qb | sub("-(5h|weekly)$"; "")) as $pfx |
+       { k1: (if ($qo | has($pfx + "-5h")) then ($pfx + "-5h") else "" end), l1: "5h",
+         k2: (if ($qo | has($pfx + "-weekly")) then ($pfx + "-weekly") else "" end), l2: $wk }
+     else
+       { k1: $qb, l1: ($qb | clean | if length <= 6 then . else .[0:6] end), k2: "", l2: $wk }
+     end
+   elif ($ml | test("claude|opus|sonnet|gpt")) then
      if ($qo | has("3p-5h") or has("3p-weekly")) then
        { k1: (if ($qo | has("3p-5h")) then "3p-5h" else "" end), l1: "3p",
          k2: (if ($qo | has("3p-weekly")) then "3p-weekly" else "" end), l2: $wk }
